@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": ["node"],
+
+    "strict": true,
+    "skipLibCheck": true,
+
+    // Node runs the .ts files directly, so tsc is only a type checker here.
+    "noEmit": true,
+    // Reject TS syntax that Node cannot simply erase (enums, parameter properties).
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src/**/*.ts"]
+}
