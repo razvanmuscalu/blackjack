@@ -36,3 +36,9 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    working `npm test`. Includes the one design decision I overruled the assistant on, and a detour
    that replaced the hand-written validation with `zod` — why erased types make it necessary at all,
    and why that dependency earns its place.
+4. [Hand scoring](docs/conversation/04_hand_scoring.md) — T2: `hand.ts` — `score`, `isBlackjack` and
+   `isBust` — with the cases the brief's literal reading makes reachable pinned down by test: `A,A`
+   scoring 22 under A1, 21 from three cards not counting as blackjack under R7, and the bust
+   boundary asserted at exactly 21 and 22. Includes a refresher on JavaScript's declarative array
+   methods and the decision that came out of it — `score` started as a `reduce` and was rewritten as
+   a plain loop, because it has to be defensible out loud.
