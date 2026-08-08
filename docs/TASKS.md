@@ -115,19 +115,28 @@ owns.
 
 ## T5 — Command line, deck fetching, and wiring
 
-**Scope.** `src/cli.ts`, `src/deck-source.ts`, `src/main.ts`, and tests for the first two. Adds
-`undici` as a dev dependency.
+**Scope.** `src/cli.ts`, `src/deck-source.ts`, `src/main.ts`, and tests for the first two. No new
+dependencies.
 
 - `parseArgs(argv): { deckUrl, playerName }` — URL from argv, else the sandbox default (R1, R2);
   name from argv, else `Razvan` (A3)
-- `fetchDeck(url)` — one `fetch`, non-200 and malformed bodies become clear errors (A9)
+- `fetchDeck(url): Promise<Card[]>` — one `fetch`, then `parseDeck`; a failed request, a non-200 and
+  a body that is not JSON each become a typed `DeckFetchError` (A9)
 - `main.ts` — wire the pipeline, print to stdout, errors to stderr, non-zero exit on failure (A9)
 
-**Acceptance.** `parseArgs` tested for all four combinations of present/absent URL and name.
-`fetchDeck` tested at the integration tier against `undici`'s `MockAgent` — success, non-200,
-malformed body, unreachable host (A9) — with `npm test` still passing offline. Running
-`node src/main.ts` with no arguments plays a real round against the sandbox endpoint. A bad URL
-prints to stderr, prints nothing to stdout, and exits non-zero.
+**Acceptance.** `parseArgs` tested for every combination of present/absent URL and name that
+positional arguments can express — which is three, not four, since a name cannot be given without a
+URL; the fourth case pins what happens when someone tries (a lone argument is the URL).
+`fetchDeck` tested at the integration tier against a `node:http` server on an ephemeral port —
+success, non-200, a body that is not JSON, an unreachable host, and a well-formed body that is not a
+deck (A9) — with `npm test` still passing offline. Running `node src/main.ts` with no arguments plays
+a real round against the sandbox endpoint. A bad URL prints to stderr, prints nothing to stdout, and
+exits non-zero.
+
+**Note.** This task reversed the `undici` decision `DESIGN.md` had recorded: on Node 24 its
+`MockAgent` does not intercept the global `fetch`, and the resulting test passes against the real
+network instead of failing. The replacement needs no dependency at all. The reasoning is in
+`DESIGN.md`.
 
 **Covers.** R1, R2, A3, A9.
 

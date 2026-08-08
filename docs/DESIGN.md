@@ -93,18 +93,32 @@ costs no dependency, and for a single schema that is a defensible place to stop.
 because the derived-type property above is worth more than the zero-dependency boast, and because
 the hand-written version quietly re-stated R4's suits and values in a second place.
 
-Dev dependencies are justified individually. Alongside `typescript` and `@types/node`, the testing
-strategy adds one:
+The dev dependencies are `typescript` and `@types/node`, and nothing else. Testing the network call
+adds none — see the next decision for why.
 
-- **`undici`** — dev-only, for faking the network in integration tests. It is the library Node's
-  own `fetch` is built on, so its `MockAgent` intercepts at the HTTP layer and the code under test
-  makes a genuine `fetch` call.
+**The integration tier uses a real HTTP server, not a mocked one.** `deck-source.test.ts` starts a
+`node:http` server on an ephemeral port, bound to loopback, and points `fetchDeck` at it. A genuine
+`fetch` crosses a genuine socket, so URL handling, status handling, JSON decoding and connection
+failures are exercised as written. It costs no dependency and about twenty lines of lifecycle.
 
-  *Alternative considered and rejected:* injecting a `fetchImpl` parameter into `fetchDeck`, which
-  needs no dependency at all. Rejected because it tests a stub rather than the real call — the
-  URL construction, the response handling and the error paths would all be exercised against
-  something that is not HTTP. A seam that exists only for tests also has to be justified in review,
-  and this one buys less than it costs.
+*Alternative considered and rejected:* `undici`'s `MockAgent`, which is what this document specified
+until T5 tried to use it. Node's own `fetch` is built on `undici`, so intercepting at its dispatcher
+looks like the natural choice — but on Node 24 the npm `undici` package and the copy built into Node
+register their global dispatcher under **different symbols** (`Symbol(undici.globalDispatcher.2)`
+versus `Symbol(undici.globalDispatcher.1)`). `setGlobalDispatcher(mockAgent)` therefore installs a
+mock that the global `fetch` never consults. The failure mode is the dangerous one: nothing errors.
+The test silently makes a real network call and passes. Measured directly — a mocked one-card deck
+came back as a real 52-card deck from the live endpoint, with `disableNetConnect()` on and
+`replyWithError` never firing. Older `undici` majors shared symbol `.1`, which is why the advice to
+do this is everywhere and why it used to be right.
+
+*Alternative considered and rejected:* injecting a `fetchImpl` parameter into `fetchDeck`, which
+also needs no dependency. `Response` is a real global class, so a fake returning `new Response(body,
+{ status })` exercises more than "a stub" — the response-handling path is genuine. It was rejected on
+the one case it cannot do honestly: an unreachable host. There the test has to hand-write the
+`TypeError` it expects, which asserts a belief about the boundary rather than the boundary's
+behaviour. A local server produces the real `ECONNREFUSED`. A seam existing only for tests also has
+to be justified in review, and against a real server it buys nothing.
 
 **Validation at the boundary.** `parseDeck` is the only place that accepts `unknown` and the only
 place that can reject it (R4, A9). Past that line, a `Card` is guaranteed well-formed by its type,
@@ -208,6 +222,25 @@ trailing newline part of the format, so the module that owns the format emits it
 that `main.ts` must write the string verbatim with `process.stdout.write` — `console.log` would
 append a second.
 
+**`fetchDeck` returns `Card[]`, not a decoded body.** The HTTP boundary and the schema boundary are
+the same line, so one function crosses both. The reason is narrower than tidiness: `Response.json()`
+is typed `any`, not `unknown` — `const leaked: number = await response.json()` compiles silently
+under `strict`. Handing that value straight to `parseDeck(input: unknown)` absorbs it structurally,
+by a signature that already exists. The alternative — returning the decoded body and letting
+`main.ts` call `parseDeck` — contains the same `any` only through a `Promise<unknown>` return
+annotation, and deleting that annotation would let `any` flow through the whole pipeline without a
+single compiler complaint. A load-bearing annotation that looks decorative is a bad thing to depend
+on.
+
+**`main.ts` sets `process.exitCode` rather than calling `process.exit()`.** Writes to stdout are
+asynchronous when it is a pipe or a file, and `process.exit()` tears the process down without
+waiting for a queued write to drain — truncated output, visible only once someone pipes it. Setting
+the code lets Node exit on its own. The usual objection is that a lingering socket then hangs the
+CLI; measured, a keep-alive connection to a local `node:http` server does delay exit by ~3s, but the
+live sandbox endpoint exits cleanly in ~0.3s. The risk `process.exit()` guards against does not
+exist here; the one it creates does. If a lingering socket ever appears, the fix is a `connection:
+close` header, not `process.exit()`.
+
 ## Testing strategy
 
 Node's built-in runner (`node --test`) throughout. Test names cite the R or A they cover, so a
@@ -218,11 +251,24 @@ Three tiers, split by what each can prove and what each costs to run:
 | Tier | Location | Command | Network |
 |---|---|---|---|
 | Unit | `src/*.test.ts` | `npm test` | none |
-| Integration | `src/*.test.ts` | `npm test` | faked |
+| Integration | `src/*.test.ts` | `npm test` | loopback only |
 | E2E | `e2e/*.test.ts` | `npm run test:e2e` | real |
 
-`npm test` stays hermetic — it passes offline, on a plane, in CI without egress. E2E is a separate
-command precisely so a network outage never looks like a broken game.
+`npm test` stays hermetic — it passes offline, on a plane, in CI without egress. Verified by running
+the suite in a network namespace with nothing but loopback up: 129 tests, all passing. E2E is a
+separate command precisely so a network outage never looks like a broken game.
+
+**Why the integration tier shares `npm test` rather than having its own script.** The split that
+earns a separate command is *network egress*, not test style: one command for everything that runs
+offline, one for everything that needs the internet. That distinction has consequences — it decides
+what CI can run without credentials or a proxy. "Unit versus integration" is a taxonomy nothing acts
+on, and a `test:integration` target would name it without changing what anyone runs. The tier can
+already be run alone with `node --test src/deck-source.test.ts` when diagnosing. Splitting by
+directory instead was considered and rejected: it would move `deck-source.test.ts` away from
+`deck-source.ts`, breaking a co-location convention every other test in the repo follows. (Node
+offers no file-level exclude flag — only `--test-name-pattern` and `--test-skip-pattern`, which
+match test *names* — so a co-located split would have to couple an npm script to a `describe`
+title.)
 
 ### Unit — the pure core
 
@@ -235,20 +281,31 @@ plain arrays.
 | `hand.ts` | Scoring including the `A,A` = 22 case (A1). Blackjack only on two cards (R7). Bust boundary at exactly 21 versus 22. |
 | `game.ts` | Every winner branch: both blackjack → dealer (R8), each one-sided blackjack (A4), player bust (R11), dealer bust (R13), dealer exceeding the player (R13). Player standing at 17+ without drawing (R10). Dealer not playing after a player bust (R12, A7). The A13 already-bust-at-two-cards cases. Deck exhaustion raising (A8). |
 | `render.ts` | **The golden test**: reproduce the spec's example output byte-for-byte from a constructed `RoundResult`. Plus the busted-score-uncapped case (A6) and `Winner: Dealer` (A12). |
-| `cli.ts` | Default URL with no arguments (R2). Supplied URL (R1). Supplied name, default name (A3). |
+| `cli.ts` | Default URL with no arguments (R2). Supplied URL (R1). Supplied name, default name (A3). A lone argument read as the URL, never as the name — the combination positional arguments cannot express. |
 
 The golden test is the one that matters most. Asserting *"the output contains the winner"* passes
 against a dozen wrong formats; asserting the exact bytes of their published example is the only
 check that proves R14 and R15 compliance.
 
-### Integration — `deck-source.ts` against a faked network
+### Integration — `deck-source.ts` against a local server
 
-`undici`'s `MockAgent`, installed as a global dispatcher for the test. `fetchDeck` makes a real
-`fetch` call; the interception happens beneath it, so URL construction, response handling and error
-paths are all exercised as written.
+A `node:http` server on an ephemeral port (`listen(0, "127.0.0.1")`), started once per file and torn
+down after. Each test sets the reply it wants and calls `fetchDeck` against the real address, so the
+request crosses a real socket and nothing about the call is simulated. Asking the OS for the port
+rather than fixing one keeps the suite runnable on a machine already using it.
 
-Covers: a well-formed deck returning parsed cards; a non-200 status; a malformed body; an
-unreachable host. All four are A9 paths, and none of them is reachable from a unit test.
+Covers: a well-formed deck returning parsed cards; the requested path arriving as given; an empty
+deck; four non-200 statuses; a 200 whose body is not JSON; a host that is not listening; a URL that
+is not a URL; and the message naming both the cause and the URL. Plus a fifth kind of case — a body
+that arrives intact but is not a deck — asserting that `parseDeck`'s `DeckParseError` reaches the
+caller unchanged rather than being swallowed or rewrapped as a fetch failure. That one is a
+propagation test; what counts as a malformed deck stays `card.test.ts`'s question.
+
+Still hermetic: loopback is the only interface it needs. Two details worth keeping, both learned by
+measurement — an unreachable host must be a port that was bound and released, because a hardcoded
+one may be in use and a low one like `127.0.0.1:1` is rejected as `bad port` before any connection is
+attempted, passing the test for the wrong reason; and `node:test` runs tests within a file strictly
+sequentially, which is what makes one shared server with a per-test reply safe.
 
 ### E2E — against the live sandbox endpoint
 

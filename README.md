@@ -31,9 +31,9 @@ npm install
 No build step — Node 24 runs the TypeScript sources directly.
 
 **One runtime dependency**, `zod`, which validates the deck the endpoint returns; it has no
-dependencies of its own. The dev dependencies are TypeScript, its Node types, and `undici` for
-faking the network in tests. See [`docs/DESIGN.md`](docs/DESIGN.md) for why the one dependency earns
-its place.
+dependencies of its own. The dev dependencies are TypeScript and its Node types — the tests need
+nothing beyond the standard library, including the one that exercises the HTTP call. See
+[`docs/DESIGN.md`](docs/DESIGN.md) for why the one dependency earns its place.
 
 ## Commands
 

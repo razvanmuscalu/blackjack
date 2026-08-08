@@ -55,3 +55,13 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    decision to keep the render tests isolated to the formatter, with the deck-driven version left to
    the E2E tier. Ends with six format rules broken in turn, and the mutation that caught three bad
    test fixtures I had written.
+7. [Command line, deck fetching, and wiring](docs/conversation/07_cli_and_deck_fetching.md) — T5:
+   `cli.ts`, `deck-source.ts` and `main.ts` — the command line, the one outbound HTTP call, and the
+   wiring that makes the program runnable. Mostly the story of reversing a decision this repo had
+   already recorded: asking what the idiomatic way to test an HTTP client in Node actually is led to
+   probing `undici`'s `MockAgent`, which on Node 24 does not intercept the global `fetch` at all —
+   it silently lets the test hit the real network and pass. Replaced with a real `node:http` server
+   on an ephemeral port, which costs no dependency. Also includes the discovery that
+   `Response.json()` is typed `any` rather than `unknown`, which decided `fetchDeck`'s signature, and
+   why the integration tier shares one `npm test` rather than earning its own script. Ends with the
+   suite run inside a network namespace to prove it is genuinely hermetic.
