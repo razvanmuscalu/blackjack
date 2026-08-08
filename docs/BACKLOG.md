@@ -1,0 +1,143 @@
+# Backlog — deferred work
+
+Everything considered during planning and **consciously left out** of the MVP. Fast-follows, in the
+sense that the MVP ships first and these are the next candidates.
+
+The reason this file exists: the brief asks me to justify design tradeoffs. A tradeoff is only
+visible if both sides of it are written down. Most items below are places where **real blackjack and
+the written brief disagree** — the brief wins in the MVP (see the governing principle in
+[`REQUIREMENTS.md`](REQUIREMENTS.md)), and the divergence is recorded here rather than silently
+implemented.
+
+Ordered roughly by value. IDs (R*, A*) refer to [`REQUIREMENTS.md`](REQUIREMENTS.md); modules to
+[`DESIGN.md`](DESIGN.md).
+
+---
+
+### F1 — Soft aces
+
+An Ace counts 11, dropping to 1 while the hand would otherwise bust. The real rule, and the single
+most likely thing to be challenged on.
+
+**Why deferred.** R5 says an Ace is 11 and never mentions 1 (A1). Implementing the real rule would
+produce different results from their reference implementation on any ace-heavy deck. Faithful beats
+unverifiably-better.
+
+**What it changes.** `score()` in `src/hand.ts`, and nothing else: count the aces, total with each
+worth 11, then subtract 10 per ace while the total exceeds 21 and aces remain. Roughly four lines.
+Removes the `A,A` = 22 instant-bust anomaly that A1 creates.
+
+---
+
+### F2 — Player agency (hit / stand)
+
+The brief hardcodes the player's strategy as *"draw until 17 or higher"* (R10). A real player
+chooses each time.
+
+**Why deferred.** Not asked for, and it is the one item that would compromise the core design:
+`playRound` is currently pure, and taking live input makes it not so.
+
+**What it changes.** A strategy seam — `playRound` taking a decision function rather than an
+inlined rule — plus an input channel in `main.ts`. The seam keeps the core pure by making the
+*caller* supply the impurity; the current fixed rule becomes one implementation of it, and the
+existing tests keep working by passing a scripted strategy. Worth thinking hardest about, because
+done carelessly it drags I/O into `game.ts`.
+
+---
+
+### F3 — Dealer stands on 17
+
+Real casinos have the dealer draw to 16 and stand on 17, regardless of the player's score. The
+brief instead has the dealer draw until *strictly ahead of the player* (R13), which is a materially
+different game — this dealer knows the player's total and plays to beat it.
+
+**Why deferred.** R13 is explicit and unambiguous. This is a rules change, not a fix.
+
+**What it changes.** The dealer loop in `src/game.ts`. Small on its own, but it makes ties reachable
+for the first time, so it must land together with F4.
+
+---
+
+### F4 — Push / tie handling
+
+A hand that ends level currently cannot happen (A5) — R13's strict inequality means the dealer loop
+only exits ahead or bust.
+
+**Why deferred.** There is no code path to write. Adding tie handling today would be dead code.
+
+**What it changes.** `RoundResult.winner` would stop being a plain name and become something that
+can express "nobody", plus a rendering rule for it (R15 does not define one). **Prerequisite: F3** —
+this is unreachable until the dealer's stopping condition changes.
+
+---
+
+### F5 — Alternating deal
+
+Real blackjack deals player, dealer, player, dealer. The brief deals two to the player and then two
+to the dealer (R6).
+
+**Why deferred.** R6 is explicit, and this is not cosmetic: on a fixed deck it changes *which cards
+each side receives*, and therefore the outcome. Cheap to implement and easy to do by reflex, which
+is exactly why it is written down — it must never be changed silently.
+
+**What it changes.** The dealing lines in `playRound`. Two lines, and every game fixture in
+`game.test.ts`.
+
+---
+
+### F6 — Multiple rounds and betting
+
+Chips, wagers, a bankroll carried across rounds, and a reason to keep playing.
+
+**Why deferred.** The brief describes exactly *"one round of the game"*.
+
+**What it changes.** A layer above `playRound` holding state between rounds, plus deck management
+(see F9 — several rounds will exhaust one deck). `playRound` itself stays as it is, which is the
+point of it being a pure function.
+
+---
+
+### F7 — Split, double down, insurance
+
+The standard player actions the brief omits entirely.
+
+**Why deferred.** Not mentioned, and the largest item here by some distance.
+
+**What it changes.** The most invasive of these: a player would stop having *a hand* and start
+having *hands*, so `Participant`, `RoundResult`, the rendering format and every game test change
+together. Depends on F2, since these are choices and there is currently no way to make one.
+
+---
+
+### F8 — More than two players
+
+The brief fixes the participants at *"You and the Dealer"*.
+
+**What it changes.** `RoundResult` becomes a dealer plus a list of players; `render.ts` prints a
+line each; the dealer's stopping rule needs redefining, since "higher than the player" has no
+meaning against several players — which makes F3 an effective prerequisite.
+
+---
+
+### F9 — Deck exhaustion handling
+
+Currently an error (A8): running out of cards raises rather than recovering.
+
+**Why deferred.** Unreachable in a single round with a 52-card deck. Any occurrence today means the
+deck source returned something unexpected, and failing loudly is the correct response to that.
+
+**What it changes.** Fetching a fresh deck, or reshuffling the discards, in whatever component owns
+multi-round state. Only becomes real alongside F6.
+
+---
+
+### F10 — Fetch resilience
+
+A timeout and a bounded retry on the deck GET. Today it fails fast (A9).
+
+**Why deferred.** For a program that makes exactly one request and prints one line, a clear failure
+is more useful than a slow recovery — and an unbounded default timeout is not something a user
+notices in a one-shot CLI.
+
+**What it changes.** `fetchDeck` in `src/deck-source.ts`: an `AbortSignal.timeout()` and a small
+retry loop over retryable statuses. Self-contained, roughly a dozen lines.

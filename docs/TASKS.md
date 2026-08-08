@@ -1,0 +1,152 @@
+# Tasks — MVP
+
+The work needed to satisfy the brief, split so each task is one session and one commit. IDs (R*, A*)
+refer to [`REQUIREMENTS.md`](REQUIREMENTS.md); module names to [`DESIGN.md`](DESIGN.md).
+
+Anything deliberately *not* in this list is in [`BACKLOG.md`](BACKLOG.md).
+
+**Every task ships tests for what it builds.** Test coverage is a condition of done, not a
+requirement one task discharges, so it never appears under a **Covers** line — that line lists only
+the functional requirements and assumptions the task implements. What the tests must demonstrate is
+stated per task under **Acceptance**.
+
+## Order and dependencies
+
+```
+T1 ──┬── T2 ── T3 ──┐
+     ├── T4 ────────┼── T6
+     └── T5 ────────┘
+```
+
+T1 fixes the shared types. **After that, T4 and T5 are independent of T2 and T3** and of each other
+— three separate sessions could run in any order. T6 needs everything.
+
+---
+
+## T1 — Test harness and the card model
+
+**Scope.** `src/card.ts` and `src/card.test.ts`. Add a `test` script running `node --test` over
+`src/**/*.test.ts`.
+
+- `Suit`, `Rank`, `Card` types (R4)
+- `cardValue(card): number` — J/Q/K = 10, A = 11, numbers face value (R5, A1)
+- `formatCard(card): string` — `S7`, `CJ`, `H10` (R14, A11)
+- `parseDeck(input: unknown): Card[]` — the sole validation boundary (R3, R4, A9)
+
+**Acceptance.** `npm test` runs and passes. `npm run typecheck` passes. Every rank and every suit
+has a test. `parseDeck` rejects a non-array, a missing field, an unknown suit and an unknown value,
+each with a distinguishable error.
+
+**Covers.** R3, R4, R5, R14, A1, A9, A11.
+
+**Note.** `src/` is empty until this task lands — the session-01 scaffold (`src/server.ts` and its
+`start`/`dev` scripts) was deleted once the spec confirmed a CLI. `npm run typecheck` therefore
+reports `TS18003: No inputs were found` until `card.ts` exists; this task clears it.
+
+---
+
+## T2 — Hand scoring
+
+**Scope.** `src/hand.ts`, `src/hand.test.ts`.
+
+- `score(hand: Card[]): number` — sum of card values (R5, A1)
+- `isBlackjack(hand: Card[]): boolean` — exactly 21 from exactly two cards (R7)
+- `isBust(hand: Card[]): boolean` — above 21 (R11)
+
+**Acceptance.** `A,A` scores 22 and is bust (A1). 21 from three cards is *not* blackjack (R7). The
+bust boundary is tested at 21 (not bust) and 22 (bust), not just somewhere either side.
+
+**Covers.** R5, R7, R11, A1.
+
+**Depends on.** T1.
+
+---
+
+## T3 — Game rules
+
+**Scope.** `src/game.ts`, `src/game.test.ts`. The heart of the exercise.
+
+- `playRound(deck: Card[], playerName: string): RoundResult`
+- Deal two to the player, then two to the dealer (R6 — **not** alternating)
+- Resolve blackjack before any further drawing (R7, R8, A4)
+- Player draws while below 17 (R10)
+- Dealer plays only if the player has not busted (R12), drawing while not strictly ahead (R13)
+- Both loops test before drawing (A13)
+- Raise on deck exhaustion (A8)
+
+**Acceptance.** A test per winner branch: both blackjack → `Dealer` (R8); player-only blackjack;
+dealer-only blackjack (A4); player bust while the dealer would also have busted, player still loses
+(R11); dealer bust → player wins; dealer strictly ahead → dealer wins (R13). Plus: a player dealt
+17+ draws nothing (R10); after a player bust the dealer's hand still has two cards (R12, A7); `A,A`
+for each side behaves per A13; an exhausted deck raises rather than returning a wrong result (A8).
+
+No test in this file touches the network or the clock — if one needs to, the design is wrong.
+
+**Covers.** R6, R7, R8, R9, R10, R11, R12, R13, A2, A4, A5, A8, A13.
+
+**Depends on.** T1, T2.
+
+---
+
+## T4 — Output rendering
+
+**Scope.** `src/render.ts`, `src/render.test.ts`.
+
+- `renderResult(result: RoundResult): string`
+- `Winner: <name>`, blank line, dealer line, player line (R15)
+- `" | "` separators, hand joined with `,`, single trailing newline (A10)
+
+**Acceptance.** **The golden test**: construct the deck that produces the spec's published example
+and assert the output matches byte-for-byte, including the blank line and the trailing newline.
+Plus a busted score printing uncapped as `27` (A6) and a dealer win printing `Winner: Dealer` (A12).
+
+**Covers.** R14, R15, A6, A10, A12.
+
+**Depends on.** T1. Independent of T2 and T3.
+
+---
+
+## T5 — Command line, deck fetching, and wiring
+
+**Scope.** `src/cli.ts`, `src/deck-source.ts`, `src/main.ts`, and tests for the first two. Adds
+`undici` as a dev dependency.
+
+- `parseArgs(argv): { deckUrl, playerName }` — URL from argv, else the sandbox default (R1, R2);
+  name from argv, else `Razvan` (A3)
+- `fetchDeck(url)` — one `fetch`, non-200 and malformed bodies become clear errors (A9)
+- `main.ts` — wire the pipeline, print to stdout, errors to stderr, non-zero exit on failure (A9)
+
+**Acceptance.** `parseArgs` tested for all four combinations of present/absent URL and name.
+`fetchDeck` tested at the integration tier against `undici`'s `MockAgent` — success, non-200,
+malformed body, unreachable host (A9) — with `npm test` still passing offline. Running
+`node src/main.ts` with no arguments plays a real round against the sandbox endpoint. A bad URL
+prints to stderr, prints nothing to stdout, and exits non-zero.
+
+**Covers.** R1, R2, A3, A9.
+
+**Depends on.** T1. Independent of T2, T3, T4.
+
+---
+
+## T6 — End-to-end tests, documentation, and final pass
+
+**Scope.** The E2E tier, plus the review pass. No new game logic.
+
+- `e2e/*.test.ts` and a `test:e2e` script, hitting the live sandbox endpoint (R1, R2)
+  - `parseDeck` accepts the real response — proves R4's card schema against reality rather than
+    against my own fixtures
+  - the CLI's real output matches R15's exact shape (`Winner:` line, blank line, two participant
+    lines, trailing newline)
+- README: what it is, prerequisites, build/run instructions, how to run both test tiers
+- Read the whole diff as a reviewer would: dead code, stray comments, anything unjustifiable
+- Confirm every R and A is covered by a test or explicitly noted as untestable
+- Confirm `AI_CONVERSATION.md` indexes every session
+
+**Acceptance.** A clone-and-run following only the README works. `npm test` and `npm run typecheck`
+both pass from clean **and offline**; `npm run test:e2e` passes with network. No file in the repo is
+unaccounted for.
+
+**Covers.** The live-endpoint verification of R4, the deliverables listed in `REQUIREMENTS.md`, and
+the coverage audit for everything else.
+
+**Depends on.** All.

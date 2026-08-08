@@ -1,0 +1,33 @@
+# AI conversation history
+
+This exercise was done AI-native, using Claude Code. The brief permits it and asks for the full
+conversation history — this file is that record.
+
+## How the work was organised
+
+The work is split into sessions. Each session is one commit, and each commit contains the code
+written in that session plus the session's transcript under `docs/`. The list below is the index;
+read it top to bottom to follow how the solution was arrived at, including the decisions that were
+reconsidered.
+
+## A note on fidelity
+
+From session 02 onward, transcripts are **verbatim but lightly trimmed**: my messages and the
+assistant's replies appear as they were written, with only tool-call plumbing and long command
+output removed. Nothing that carries reasoning or a decision is edited out.
+
+**Session 01 is the one exception.** It predates this convention: my messages are verbatim but the
+assistant's replies are condensed to their substance, and the original transcript no longer exists
+to restore. The file carries its own note saying so. Flagging the gap here rather than quietly
+leaving it.
+
+## Sessions
+
+Transcripts live in [`docs/conversation/`](docs/conversation/).
+
+1. [Environment setup](docs/conversation/01_setup.md) — installing Node, a TypeScript scaffold, and
+   tooling. No blackjack code.
+2. [Spec and planning](docs/conversation/02_spec_and_planning.md) — reading the brief, resolving its
+   gaps into numbered assumptions, and planning the build. No code; the output is
+   [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md), [`docs/DESIGN.md`](docs/DESIGN.md),
+   [`docs/TASKS.md`](docs/TASKS.md) and [`docs/BACKLOG.md`](docs/BACKLOG.md).
