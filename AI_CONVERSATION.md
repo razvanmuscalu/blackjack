@@ -42,3 +42,9 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    boundary asserted at exactly 21 and 22. Includes a refresher on JavaScript's declarative array
    methods and the decision that came out of it — `score` started as a `reduce` and was rewritten as
    a plain loop, because it has to be defensible out loud.
+5. [Game rules](docs/conversation/05_game_rules.md) — T3: `game.ts` — `playRound`, the pure function
+   the whole design is built around, with a test per winner branch and no mocks anywhere. Includes
+   the one question the brief could not answer: R13 gives the dealer two ways to stop drawing and
+   only one of them can ever fire, so the loop tests one condition and states the invariant rather
+   than carrying a branch no test could reach. Ends with four rules deliberately broken on a copy of
+   the source, to check the suite fails when it should.

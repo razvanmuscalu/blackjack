@@ -26,7 +26,7 @@ the further out the two impure modules sit, the more of the program is trivially
 |---|---|---|
 | `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
 | `src/hand.ts` | `score`, `isBlackjack`, `isBust` | pure |
-| `src/game.ts` | `playRound` | pure |
+| `src/game.ts` | `playRound`, and the `Participant`/`RoundResult` types it produces | pure |
 | `src/render.ts` | `renderResult` | pure |
 | `src/cli.ts` | `parseArgs` | pure |
 | `src/deck-source.ts` | `fetchDeck` — the one network call | **I/O** |
@@ -157,6 +157,39 @@ dealer, check blackjack, player draws, dealer draws — so the function can be r
 **Drawing is explicit, not clever.** The deck is consumed via an index into the array rather than by
 mutation or destructuring. A `drawn` counter makes A8 (exhaustion) a single bounds check and keeps
 the input array untouched, so a test can reuse a deck fixture across cases.
+
+**The result types are declared in `game.ts`.** `Participant` and `RoundResult` live with the
+function that constructs them rather than in a shared `types.ts`. `render.ts` and `main.ts` import
+them from there, which is the honest direction of the dependency: they consume a round's result, and
+nothing else in the program produces one. A types module would add a file that owns no behaviour and
+that every other module has to depend on.
+
+**The dealer's loop has one condition, not two.** R13 gives the dealer two ways to stop — strictly
+ahead of the player, or bust — and the code tests only the first:
+
+```ts
+while (score(dealerHand) <= score(playerHand)) { dealerHand.push(draw()); }
+```
+
+The second is not missing; it is *unreachable as a separate exit*. The dealer only plays when the
+player has not busted (R12), so the player's score is at most 21 by the time this loop runs, and a
+dealer total above 21 is therefore already strictly higher. Bust and ahead become true on the same
+card, always. Written as two clauses, the bust half could never be the one that fired, and no deck
+could be constructed to cover it.
+
+*Alternative considered and rejected:* spelling out `&& !isBust(dealerHand)` anyway, mirroring the
+brief's wording. It reads closer to R13, and it would keep the loop terminating if someone later
+deleted the player-bust return above. Rejected because that is a defensive check against an edit
+three lines away, paid for with a branch that no test can reach — and "this clause is unreachable,
+and here is the invariant that makes it so" is the better thing to be able to say about the code.
+The invariant is stated in a comment at the loop, where the next reader will be standing.
+
+**`DeckExhaustedError` carries no reason.** A8's error is a plain class with the deck's size on it,
+deliberately unlike `DeckParseError` next door: there is exactly one way to run out of cards, so the
+class itself already tells the caller everything, and a union of one member would be ceremony. The
+distinction is worth naming because the two errors sit one module apart and look inconsistent
+otherwise — `parseDeck` needs a discriminator because four different shapes of bad input reach it,
+and `playRound` does not because one does.
 
 ## Testing strategy
 
