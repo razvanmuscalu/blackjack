@@ -191,6 +191,23 @@ distinction is worth naming because the two errors sit one module apart and look
 otherwise — `parseDeck` needs a discriminator because four different shapes of bad input reach it,
 and `playRound` does not because one does.
 
+**`render.test.ts` imports no runtime value from `game.ts`.** Only the `RoundResult` and
+`Participant` types, with every fixture written as a literal. The tempting alternative is to build
+the deck that deals the spec's example — `D2,H2,S7,S10,C6,H9,CJ`, which runs through `playRound` to
+`Dealer | 27` and `Ivar | 19` exactly — and render the result of playing it. Rejected: that test
+fails identically whether the bug is in the scoring or in the formatting, and a test should be
+isolated to the thing it names. Proving the rules and the formatter agree end to end is a different
+claim at a different tier, and the E2E tests own it.
+
+The cost, stated: nothing in `render.test.ts` proves the printed `27` is a total the rules would
+ever reach. `hand.test.ts` asserts both of the example's sums independently, which is where that
+belongs.
+
+**`renderResult` returns its trailing newline rather than leaving it to the caller.** A10 makes one
+trailing newline part of the format, so the module that owns the format emits it. The consequence is
+that `main.ts` must write the string verbatim with `process.stdout.write` — `console.log` would
+append a second.
+
 ## Testing strategy
 
 Node's built-in runner (`node --test`) throughout. Test names cite the R or A they cover, so a
@@ -217,7 +234,7 @@ plain arrays.
 | `card.ts` | Value of every rank (R5, A1). Suit and rank formatting (R14, A11). `parseDeck` rejecting bad JSON, unknown suits, unknown values, non-arrays (R4, A9). |
 | `hand.ts` | Scoring including the `A,A` = 22 case (A1). Blackjack only on two cards (R7). Bust boundary at exactly 21 versus 22. |
 | `game.ts` | Every winner branch: both blackjack → dealer (R8), each one-sided blackjack (A4), player bust (R11), dealer bust (R13), dealer exceeding the player (R13). Player standing at 17+ without drawing (R10). Dealer not playing after a player bust (R12, A7). The A13 already-bust-at-two-cards cases. Deck exhaustion raising (A8). |
-| `render.ts` | **The golden test**: reproduce the spec's example output byte-for-byte from a constructed deck. Plus the busted-score-uncapped case (A6) and `Winner: Dealer` (A12). |
+| `render.ts` | **The golden test**: reproduce the spec's example output byte-for-byte from a constructed `RoundResult`. Plus the busted-score-uncapped case (A6) and `Winner: Dealer` (A12). |
 | `cli.ts` | Default URL with no arguments (R2). Supplied URL (R1). Supplied name, default name (A3). |
 
 The golden test is the one that matters most. Asserting *"the output contains the winner"* passes

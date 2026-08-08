@@ -96,9 +96,16 @@ No test in this file touches the network or the clock — if one needs to, the d
 - `Winner: <name>`, blank line, dealer line, player line (R15)
 - `" | "` separators, hand joined with `,`, single trailing newline (A10)
 
-**Acceptance.** **The golden test**: construct the deck that produces the spec's published example
+**Acceptance.** **The golden test**: construct the `RoundResult` behind the spec's published example
 and assert the output matches byte-for-byte, including the blank line and the trailing newline.
 Plus a busted score printing uncapped as `27` (A6) and a dealer win printing `Winner: Dealer` (A12).
+
+The result is built as a literal rather than by running the deck that produces it through
+`playRound`. That deck exists — `D2,H2,S7,S10,C6,H9,CJ` deals to the example exactly — but a render
+test that called the game rules would fail identically for a scoring bug and a formatting bug.
+`render.test.ts` therefore imports the `RoundResult` and `Participant` *types* from `game.ts` and no
+runtime value from it; the end-to-end version of the assertion belongs to the E2E tier, which T6
+owns.
 
 **Covers.** R14, R15, A6, A10, A12.
 

@@ -48,3 +48,10 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    only one of them can ever fire, so the loop tests one condition and states the invariant rather
    than carrying a branch no test could reach. Ends with four rules deliberately broken on a copy of
    the source, to check the suite fails when it should.
+6. [Output rendering](docs/conversation/06_output_rendering.md) — T4: `render.ts` — the brief's exact
+   output format, proven by a golden test asserting their published example byte-for-byte. Includes
+   the contradiction inside T4's own task entry — its acceptance line wanted the golden test built
+   from a deck, its dependency line said the task was independent of the game rules — and the
+   decision to keep the render tests isolated to the formatter, with the deck-driven version left to
+   the E2E tier. Ends with six format rules broken in turn, and the mutation that caught three bad
+   test fixtures I had written.
