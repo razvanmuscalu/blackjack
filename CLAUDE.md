@@ -57,7 +57,10 @@ the code boring.
 - **Boring, explicit TypeScript.** No clever type-level programming, no decorators, no
   dependency-injection frameworks, no metaprogramming.
 - **Standard library first.** Every third-party dependency needs a one-line justification, dev-only
-  ones included. If it cannot be justified, it does not go in. Runtime dependencies stay at zero.
+  ones included. If it cannot be justified, it does not go in. There is exactly one runtime
+  dependency — `zod`, validating the deck at the boundary so the card types and the checks that
+  enforce them are the same artefact. Its full justification, and the hand-written version it
+  replaced, are in `DESIGN.md`.
 - **Pure functions for game rules; I/O at the edges.** The network call and stdout stay at the
   boundary so the core is trivially testable. Same instinct as Java/Go, expressed in TS.
   Note there is no randomness to isolate — the deck arrives pre-shuffled from the endpoint, which
@@ -72,7 +75,12 @@ Learned the hard way in session 01 — do not re-learn these.
 
 - **Node 24 erases types without checking them.** `const x: number = "hello"` runs happily.
   `npm run typecheck` is a required step, not a formality.
-- **Node ships a built-in test runner** (`node --test`). No Jest or Vitest needed.
+- **Node ships a built-in test runner** (`node --test`). No Jest or Vitest needed. `npm test` scopes
+  it to `src/**/*.test.ts` so the E2E tier stays a separate command.
+- **Imports name the `.ts` file, not a `.js` one.** Node strips types but does not rewrite import
+  specifiers, so `import { cardValue } from "./card.ts"` is what actually resolves at runtime.
+  TypeScript rejects a `.ts` specifier unless `allowImportingTsExtensions` is on — it is, in
+  `tsconfig.json`, which is why the two agree.
 - The globally installed `typescript` is 7.0.2 while this project pins 5.9.3. `npm run typecheck`
   uses the local one — trust it over editor squiggles if they ever disagree.
 

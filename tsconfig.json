@@ -13,7 +13,9 @@
     "noEmit": true,
     // Reject TS syntax that Node cannot simply erase (enums, parameter properties).
     "erasableSyntaxOnly": true,
-    "verbatimModuleSyntax": true
+    "verbatimModuleSyntax": true,
+    // Node does not rewrite import specifiers, so imports name the .ts file that exists on disk.
+    "allowImportingTsExtensions": true
   },
   "include": ["src/**/*.ts"]
 }

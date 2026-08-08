@@ -31,3 +31,8 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    gaps into numbered assumptions, and planning the build. No code; the output is
    [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md), [`docs/DESIGN.md`](docs/DESIGN.md),
    [`docs/TASKS.md`](docs/TASKS.md) and [`docs/BACKLOG.md`](docs/BACKLOG.md).
+3. [Test harness and the card model](docs/conversation/03_card_model.md) — T1: the first code.
+   `card.ts` with the card types, values and the `parseDeck` validation boundary, its tests, and a
+   working `npm test`. Includes the one design decision I overruled the assistant on, and a detour
+   that replaced the hand-written validation with `zod` — why erased types make it necessary at all,
+   and why that dependency earns its place.

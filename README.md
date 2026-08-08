@@ -25,14 +25,20 @@ Node 24, installed here via [nvm](https://github.com/nvm-sh/nvm):
 
 ```bash
 nvm install --lts
+npm install
 ```
 
-No build step — Node 24 runs the TypeScript sources directly. **Zero runtime dependencies**; the
-dev dependencies are TypeScript, its Node types, and `undici` for faking the network in tests.
+No build step — Node 24 runs the TypeScript sources directly.
+
+**One runtime dependency**, `zod`, which validates the deck the endpoint returns; it has no
+dependencies of its own. The dev dependencies are TypeScript, its Node types, and `undici` for
+faking the network in tests. See [`docs/DESIGN.md`](docs/DESIGN.md) for why the one dependency earns
+its place.
 
 ## Commands
 
 ```bash
+npm test            # the hermetic test suite — no network, passes offline
 npm run typecheck   # type check — required, see below
 ```
 
@@ -40,5 +46,5 @@ npm run typecheck   # type check — required, see below
 them**, so running the code proves nothing about its types. `tsc` is configured with `noEmit` and
 used purely as a checker.
 
-Test commands (`npm test` for the hermetic suite, `npm run test:e2e` against the live endpoint)
-arrive with the tasks that introduce them.
+`npm run test:e2e`, which exercises the CLI against the live endpoint, arrives with the task that
+introduces it.

@@ -24,7 +24,7 @@ the further out the two impure modules sit, the more of the program is trivially
 
 | Module | Responsibility | Purity |
 |---|---|---|
-| `src/card.ts` | `Card`/`Suit`/`Rank` types, `parseDeck`, `formatCard` | pure |
+| `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
 | `src/hand.ts` | `score`, `isBlackjack`, `isBust` | pure |
 | `src/game.ts` | `playRound` | pure |
 | `src/render.ts` | `renderResult` | pure |
@@ -41,11 +41,23 @@ argv → parseArgs → fetchDeck → parseDeck → playRound → renderResult �
 
 ## Types
 
-```ts
-type Suit = "HEARTS" | "CLUBS" | "SPADES" | "DIAMONDS";
-type Rank = "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "J" | "Q" | "K" | "A";
+The card types are **derived from the schema that validates them**, rather than declared alongside
+it:
 
-type Card = { suit: Suit; value: Rank };
+```ts
+const SuitSchema = z.enum(["HEARTS", "CLUBS", "SPADES", "DIAMONDS"]);
+const RankSchema = z.enum(["2", "3", ..., "K", "A"]);
+const CardSchema = z.object({ suit: SuitSchema, value: RankSchema });
+
+type Suit = z.infer<typeof SuitSchema>;   // "HEARTS" | "CLUBS" | "SPADES" | "DIAMONDS"
+type Rank = z.infer<typeof RankSchema>;
+type Card = z.infer<typeof CardSchema>;   // { suit: Suit; value: Rank }
+```
+
+The rest are plain declarations, since nothing validates them — they are constructed internally,
+never received:
+
+```ts
 type Participant = { name: string; hand: Card[]; score: number };
 type RoundResult = { winner: string; dealer: Participant; player: Participant };
 ```
@@ -55,14 +67,31 @@ derivable from the cards. That keeps `render.ts` free of arithmetic — it forma
 else. Two modules computing the same score independently is exactly how the printed total and the
 decided winner drift apart.
 
-`Suit` and `Rank` are string union types rather than enums. Unions are erasable, which
+`Suit` and `Rank` resolve to string union types rather than enums. Unions are erasable, which
 `erasableSyntaxOnly` in `tsconfig.json` requires; TypeScript `enum` emits a runtime object and Node
 cannot strip it.
 
 ## Decisions worth defending
 
-**Zero runtime dependencies.** Node 24 ships `fetch` and `node:test`. There is nothing the program
-itself needs that a library does better than twenty lines of standard library.
+**One runtime dependency: `zod`.** Node 24 ships `fetch` and `node:test`, so the program needs
+nothing for HTTP or testing. It needs one thing at the boundary, and the reasoning is worth setting
+out because the repo started with a zero-dependency rule and this reverses it.
+
+TypeScript's types are erased — there is no runtime `Card`, so nothing can unmarshal into one. The
+checks that Go's `encoding/json` gets free from reflection have to exist as *code*. That code can
+either be hand-written or generated from a schema, and a schema wins on the failure mode that
+matters: the type and the validator are the same artefact, so they cannot drift apart. Adding a rank
+to `RankSchema` breaks `RANK_VALUES` at compile time until the new rank is given a value.
+
+`zod` specifically: it has **zero transitive dependencies**, and it deleted more code than it added
+— two type guards, a per-card parser, and a message helper all went. The cost, stated rather than
+buried: `npm install` is now required to *run* the program, not only to test it.
+
+*Alternative considered, implemented, and then replaced:* hand-written validation — explicit
+`typeof`/`in` checks and two type guards, which is what `parseDeck` was first built as. It works and
+costs no dependency, and for a single schema that is a defensible place to stop. It was replaced
+because the derived-type property above is worth more than the zero-dependency boast, and because
+the hand-written version quietly re-stated R4's suits and values in a second place.
 
 Dev dependencies are justified individually. Alongside `typescript` and `@types/node`, the testing
 strategy adds one:
@@ -80,6 +109,41 @@ strategy adds one:
 **Validation at the boundary.** `parseDeck` is the only place that accepts `unknown` and the only
 place that can reject it (R4, A9). Past that line, a `Card` is guaranteed well-formed by its type,
 so the pure core never re-checks input. One gate, not defensive checks scattered through the rules.
+
+**Rejections are typed, not stringly.** `parseDeck` throws a `DeckParseError` carrying a `reason`
+drawn from a small union — `not-an-array`, `not-an-object`, `invalid-suit`, `invalid-value` — plus
+the index of the offending card. The messages stay specific
+(`card at index 1, field "suit": Invalid option: expected one of …`) because a human reads them on
+stderr under A9, but nothing has to *match* on them.
+
+*Alternative considered and rejected:* a plain `Error` per failure, distinguished by its message.
+Cheaper, and honest about the fact that no caller currently branches on the reason — `main.ts`
+prints `.message` and exits non-zero for every failure alike. Rejected because the tests do need to
+tell the failures apart, and asserting on message substrings couples the suite to prose: rewording
+an error message for clarity would break tests that have nothing to do with the wording. A union
+member is a fact about the code; a sentence fragment is not.
+
+**Zod does not leak past `parseDeck`.** No Zod type appears in an exported signature; `ZodError` is
+translated into `DeckParseError` at the boundary and discarded. Even the internal helper that picks
+the reason takes `PropertyKey[]` — the TypeScript built-in that `issue.path` happens to be — rather
+than a library type. The validator is an implementation detail of one function, and replacing it
+would change no other module.
+
+**The reason is read from the failure's path, not from Zod's issue code.** A missing enum field and
+an invalid one are *indistinguishable* to Zod: `{ value: "5" }` and `{ suit: "SPADE", value: "5" }`
+produce byte-identical issues — same code, same path, same message — because an enum asks one
+question, and `undefined` fails it for the same reason `"SPADE"` does. So the mapping keys on
+position (`[]` → the deck, `[1]` → a card, `[1, "suit"]` → a field), which is the part that carries
+meaning, and `invalid-suit` covers absence as well as a bad member.
+
+This is also why there is no `missing-field` reason. An earlier draft had one; it could not have
+been implemented honestly without asking Zod to attach the offending input to every issue, and it
+would have promised a distinction the error message itself cannot make.
+
+**The lookup tables are checked against the schema.** `RANK_VALUES` and `SUIT_LETTERS` are typed
+`Record<Rank, number>` and `Record<Suit, string>`, where `Rank` and `Suit` come from the schema. The
+compiler rejects either object if a member is missing, so the enum in the schema is the one list of
+suits and ranks in the program, and everything else is checked against it.
 
 **`hand.ts` split from `card.ts`.** Under A1, `score` is a one-line sum — arguably too small to
 deserve a module. It gets one anyway, because it is the seam F1 (soft aces) would be implemented
