@@ -2,6 +2,24 @@
 
 [![CI](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml/badge.svg)](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml)
 
+## Razvan's Notes
+
+I enjoyed doing this challenge, learning some TypeScript along the way too.
+
+I worked in a full AI native way by making use of Claude Code, so everything else in this repo, other than this paragraph, was written by AI. I was, however, involved in all decision making along the way, and I reviewed at each stage, so I _should_ be able to defend all choices in this project, although please be mindful I have no commercial experience with JS/TS.
+
+The entire conversation history is in AI_CONVERSATION.md with further files under docs/conversation. Each entry under docs/conversation was a different Claude Code session. I used plan mode throughout the sessions; I did not make use of bigger tools like OpenSpec as I thought it's overkill for this challenge.
+
+I started by setting up the project and have it ready for TS coding, by installing a few plugins and skills.
+
+I then refined the spec, closed gaps, documented necessary assumptions and was explicit about what is left out of MVP and can be done as follow-ups (as per the backlog). DESIGN.md, REQUIREMENTS.md, TASKS.md, SPEC.md came into existence here. This is where, I would say, I spent most of my time in this project. It was definitely the longest session.
+
+TASKS.MD formed a strong base for the rest of the overall project development lifecycle and I was able to follow through tasks T1-T6 without any major deviations. I adjusted a few minor things along the way, as per the AI conversation shows.
+
+Thank you in advance for taking the time to review my submission! (There is a fair bit of AI dense documentation - please let me know if you'd like me to trim it down :smile: Looking forward to getting your feedback! :raised_hands:
+
+## Overview
+
 A command-line blackjack game in TypeScript, written as a take-home exercise.
 
 It takes a deck URL as an argument, fetches a pre-shuffled deck over HTTP, plays one round between
