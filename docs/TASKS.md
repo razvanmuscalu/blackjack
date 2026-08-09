@@ -166,3 +166,19 @@ unaccounted for.
 the coverage audit for everything else.
 
 **Depends on.** All.
+
+**Note.** Two things landed differently from the outline above.
+
+The tier is **one file**, `e2e/blackjack.test.ts`, rather than several. Every other test file in the
+repo sits beside the module it covers; an end-to-end test covers the seams between modules and has
+nothing to sit beside, so splitting it would have meant inventing a taxonomy for the one tier that
+exists to ignore module boundaries. Two `describe` blocks carry the structure. The reasoning, along
+with the decisions to spawn the program rather than import it and to restate its constants rather
+than import them, is in `DESIGN.md`.
+
+The coverage audit got its own file, [`AUDIT.md`](AUDIT.md), rather than being folded into
+`REQUIREMENTS.md`. It is a different kind of claim from the rest of that document — *where is this
+proven* rather than *what was decided and why* — and it is the artefact a reviewer is most likely to
+read on its own. Two assertions the outline did not anticipate came out of building it: the deck is
+52 distinct cards, and the printed score equals the total of the printed hand, which is the check
+`render.test.ts` explicitly defers to this tier.

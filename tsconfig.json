@@ -17,5 +17,7 @@
     // Node does not rewrite import specifiers, so imports name the .ts file that exists on disk.
     "allowImportingTsExtensions": true
   },
-  "include": ["src/**/*.ts"]
+  // The end-to-end tier is checked too. Node erases types without checking them, so a directory
+  // left out here would be the one piece of TypeScript in the repo that nothing ever type-checks.
+  "include": ["src/**/*.ts", "e2e/**/*.ts"]
 }

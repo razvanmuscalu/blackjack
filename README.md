@@ -13,8 +13,9 @@ server.
 | [`docs/SPEC.md`](docs/SPEC.md) | The exercise brief, transcribed verbatim |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Requirements taken from the brief, and the assumptions made where it was silent |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Module layout, types, testing strategy, and the decisions behind them |
-| [`docs/TASKS.md`](docs/TASKS.md) | The remaining work, split into tasks |
+| [`docs/TASKS.md`](docs/TASKS.md) | The work, split into tasks |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Work considered and consciously deferred |
+| [`docs/AUDIT.md`](docs/AUDIT.md) | Every requirement and assumption, and the test that proves it |
 
 [`AI_CONVERSATION.md`](AI_CONVERSATION.md) indexes the AI conversation history, with per-session
 transcripts in [`docs/conversation/`](docs/conversation/).
@@ -24,21 +25,52 @@ transcripts in [`docs/conversation/`](docs/conversation/).
 Node 24, installed here via [nvm](https://github.com/nvm-sh/nvm):
 
 ```bash
-nvm install --lts
+nvm install 24
 npm install
 ```
 
-No build step — Node 24 runs the TypeScript sources directly.
+The version is pinned rather than left as `--lts`, which moves. There is no build step — Node 24
+runs the TypeScript sources directly.
 
 **One runtime dependency**, `zod`, which validates the deck the endpoint returns; it has no
 dependencies of its own. The dev dependencies are TypeScript and its Node types — the tests need
 nothing beyond the standard library, including the one that exercises the HTTP call. See
 [`docs/DESIGN.md`](docs/DESIGN.md) for why the one dependency earns its place.
 
+## Running it
+
+```bash
+# the sandbox deck, played as Razvan
+node src/main.ts
+
+# an explicit deck URL
+node src/main.ts https://sandbox.getunleash.io/blackjack/shuffle
+
+# …and a player name
+node src/main.ts https://sandbox.getunleash.io/blackjack/shuffle Ivar
+```
+
+Both arguments are positional and optional: the first is the deck URL, defaulting to the sandbox
+endpoint above; the second is the player's name, defaulting to `Razvan`. A name cannot be given
+without a URL — a lone argument is read as the URL.
+
+One round is played and the result printed:
+
+```
+Winner: Ivar
+
+Dealer | 24 | CQ,H6,D8
+Ivar | 19 | C8,CA
+```
+
+The deck is reshuffled by the endpoint on every call, so the outcome differs each run. If the deck
+cannot be fetched, the program explains why on stderr, writes nothing to stdout, and exits non-zero.
+
 ## Commands
 
 ```bash
 npm test            # the hermetic test suite — no network, passes offline
+npm run test:e2e    # the end-to-end suite — needs the internet, hits the live endpoint
 npm run typecheck   # type check — required, see below
 ```
 
@@ -46,5 +78,9 @@ npm run typecheck   # type check — required, see below
 them**, so running the code proves nothing about its types. `tsc` is configured with `noEmit` and
 used purely as a checker.
 
-`npm run test:e2e`, which exercises the CLI against the live endpoint, arrives with the task that
-introduces it.
+The two test commands are split by **network egress**, not by test style: `npm test` runs everything
+that works offline — including the HTTP client's tests, which use a local server — so a network
+outage can never look like a broken game. `npm run test:e2e` is the tier that checks the program
+against the live endpoint and the real command line. [`docs/DESIGN.md`](docs/DESIGN.md) sets out why
+the split falls there, and [`docs/AUDIT.md`](docs/AUDIT.md) maps each requirement to the test that
+covers it.

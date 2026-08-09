@@ -12,11 +12,11 @@ import { cardValue, type Card } from "./card.ts";
  * A plain sum, because A1 fixes every card at a single value — an Ace is 11 whether or not that
  * busts the hand, so there is no second pass to reconsider. The real rule, where an Ace drops to 1
  * to save a hand, is F1 in the backlog and lands here and nowhere else.
- * 
+ *
  * Razvan comment: I originally had a reduce function in here but I replaced with a for loop as it's
  * closer to my latest commercial experience which is in Go. I have mostly done this for the purpose
  * of the interview as it's something I know - but otherwise, in the job, I would have no problem with
- * more declarative-style programming. 
+ * more declarative-style programming.
  */
 export function score(hand: Card[]): number {
   let total = 0;

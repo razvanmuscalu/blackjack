@@ -65,3 +65,15 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    `Response.json()` is typed `any` rather than `unknown`, which decided `fetchDeck`'s signature, and
    why the integration tier shares one `npm test` rather than earning its own script. Ends with the
    suite run inside a network namespace to prove it is genuinely hermetic.
+8. [End-to-end tests, documentation, and the final pass](docs/conversation/08_e2e_and_final_pass.md)
+   — T6: `e2e/blackjack.test.ts`, the tier that hits the live endpoint and runs the program as a
+   process, which is the only coverage `main.ts` has or should have. Includes two decisions I
+   overruled the assistant on — the coverage audit gets its own [`AUDIT.md`](docs/AUDIT.md) rather
+   than an appendix, and the tier is one file rather than one per module, because an end-to-end test
+   covers the seams *between* modules and has nothing to sit beside. Two assertions came out of
+   writing the audit rather than out of the task: that the endpoint serves 52 distinct cards, and
+   that the printed score is the total of the printed hand. Ends with the format broken two ways to
+   prove the tier goes red, the README followed from a clean copy with nothing else to hand, and one
+   of those two assertions questioned and talked back down — the overlap with the unit tier was
+   larger than I had claimed, which is where contract testing and why it is not an option here come
+   in.

@@ -62,6 +62,9 @@ Every task ships tests for what it builds, at whichever tier fits (see the three
 end — a task with untested behaviour is unfinished, regardless of what else it satisfies. It is
 therefore never listed under a task's **Covers** line.
 
+Where each ID below is proven is recorded in [`AUDIT.md`](AUDIT.md), one row per requirement and
+assumption.
+
 ---
 
 ## Assumptions

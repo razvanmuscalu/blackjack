@@ -252,7 +252,7 @@ Three tiers, split by what each can prove and what each costs to run:
 |---|---|---|---|
 | Unit | `src/*.test.ts` | `npm test` | none |
 | Integration | `src/*.test.ts` | `npm test` | loopback only |
-| E2E | `e2e/*.test.ts` | `npm run test:e2e` | real |
+| E2E | `e2e/blackjack.test.ts` | `npm run test:e2e` | real |
 
 `npm test` stays hermetic — it passes offline, on a plane, in CI without egress. Verified by running
 the suite in a network namespace with nothing but loopback up: 129 tests, all passing. E2E is a
@@ -316,8 +316,44 @@ these assert what is *stable* rather than a specific outcome:
   card schema in R4 matches what the endpoint actually sends, rather than matching my reading of
   the spec. Every unit test in the suite is built on fixtures I wrote myself — this is the only
   check that those fixtures resemble reality.
+- **The deck is 52 cards with none repeated.** `parseDeck` accepts any list of well-formed cards, so
+  "is this a deck" is a claim about the list rather than about its members, and this is the only
+  place it is made. It is what would catch jokers, a duplicate, or a truncated response.
 - **The CLI end to end produces R15's exact shape** — `Winner:` line, blank line, two participant
   lines, trailing newline — verified by regex against the real process output.
+- **The printed score is the total of the printed hand.** The claim `render.test.ts` deliberately
+  does not make (see below): the formatter is proven against hand-built results and the arithmetic
+  against hand-built hands, so nothing below this tier proves the two agree on a round nobody
+  arranged.
+- **A deck it cannot fetch exits non-zero with an empty stdout** (A9). The only test in the repo
+  that runs `main.ts`'s catch block.
 
 These are the tests that would catch the endpoint returning jokers, lowercase suits, numeric values
 instead of strings, or a deck of a different size. No amount of unit testing can.
+
+**One file, not one per module.** Every other test file sits beside the module it covers, because it
+covers one module. An end-to-end test covers the seams *between* modules, so there is nothing for it
+to sit beside; splitting it would mean inventing a taxonomy for tests that exist precisely to ignore
+module boundaries. The two `describe` blocks — the endpoint, and the program — carry the structure
+instead.
+
+**One live fetch for the endpoint block, shared by its assertions.** A fresh shuffle per test would
+cost three more requests against someone else's sandbox to learn nothing extra: the questions asked
+are about any deck it serves, not about a particular one. `node:test` runs tests within a file
+sequentially, which is what makes one `before` hook safe here — the same property the integration
+tier relies on for its shared server.
+
+**The program is spawned, not imported.** `main.ts` runs its work at module scope and communicates
+through `process.exitCode`, stdout and stderr, so importing it would prove nothing about the three
+things worth proving. The test spawns `process.execPath` and reads all three back. `spawn` rather
+than `execFile` because a non-zero exit is *data* in one of these tests, and `execFile` reports it by
+rejecting with an error whose `code` is typed as both a string and a number; `close` gives
+`number | null` and needs no unpicking.
+
+**The constants are restated locally, not imported.** The sandbox URL, the default player name and
+the rank values are all written out again in the E2E file. `cli.test.ts` already does this and gives
+the reason — comparing against the exported constant asserts that a value equals itself — and it
+binds harder here: this tier exists to check the program against the brief, so importing the
+program's own answer would make the test agree by construction. The rank table is the sharpest case.
+Scoring the printed hand with `cardValue` would compare the program's arithmetic with itself; a
+second, independent statement of R5 in the test is the only version of that check that can fail.
