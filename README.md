@@ -1,5 +1,7 @@
 # Blackjack
 
+[![CI](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml/badge.svg)](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml)
+
 A command-line blackjack game in TypeScript, written as a take-home exercise.
 
 It takes a deck URL as an argument, fetches a pre-shuffled deck over HTTP, plays one round between
@@ -84,3 +86,9 @@ outage can never look like a broken game. `npm run test:e2e` is the tier that ch
 against the live endpoint and the real command line. [`docs/DESIGN.md`](docs/DESIGN.md) sets out why
 the split falls there, and [`docs/AUDIT.md`](docs/AUDIT.md) maps each requirement to the test that
 covers it.
+
+That same split decides what CI does. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all
+three commands on every push and pull request, but in two jobs: `npm run typecheck` and `npm test`
+are the gate, and they are what the badge above reports. The end-to-end tier runs beside them and is
+marked `continue-on-error`, so it reports its result without being able to fail the build — an
+outage at someone else's endpoint is not a broken game, and should not turn the badge red.

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    name: Typecheck and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # Node erases type annotations without checking them, so this is a real gate.
+      - run: npm run typecheck
+      # Hermetic: the HTTP client's tests use a loopback server, so this needs no egress.
+      - run: npm test
+
+  e2e:
+    name: End to end (live endpoint)
+    runs-on: ubuntu-latest
+    # Hits sandbox.getunleash.io for real. An outage there is not a broken game,
+    # so this reports but never fails the run.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run test:e2e

@@ -77,3 +77,10 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    of those two assertions questioned and talked back down — the overlap with the unit tier was
    larger than I had claimed, which is where contract testing and why it is not an option here come
    in.
+9. [Continuous integration](docs/conversation/09_ci.md) — a bonus round outside T1–T6:
+   `.github/workflows/ci.yml` and the build badge. No game code. The decision it turns on is which of
+   the three commands is allowed to fail the build — `npm run typecheck` and `npm test` are the gate
+   and the badge, while the end-to-end tier runs beside them as a `continue-on-error` job, because a
+   third party's uptime should not decide whether my build is green. Also records what was left out
+   of the workflow and why — no version matrix, no `.nvmrc`, no linter, no coverage gate — and the
+   decision not to backfill a `T7` into `TASKS.md` for work that was never in the plan.
