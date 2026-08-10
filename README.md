@@ -6,7 +6,7 @@
 
 I enjoyed doing this challenge, learning some TypeScript along the way too.
 
-I worked in a full AI native way by making use of Claude Code, so everything else in this repo, other than this paragraph, was written by AI. I was, however, involved in all decision making along the way, and I reviewed at each stage, so I _should_ be able to defend all choices in this project, although please be mindful I have no commercial experience with JS/TS.
+I worked in a full AI native way by making use of Claude Code, so everything else in this repo, other than this paragraph, was written by AI. I was, however, involved in all decision making along the way, and I reviewed at each stage, so I _should_ be able to defend all choices in this project, although please be mindful I have no commercial experience with JS/TS. This is also a main reason why I was explicit early in the project's planning phase to use vanilla TS as much as possible.
 
 The entire conversation history is in AI_CONVERSATION.md with further files under docs/conversation. Each entry under docs/conversation was a different Claude Code session. I used plan mode throughout the sessions; I did not make use of bigger tools like OpenSpec as I thought it's overkill for this challenge.
 
@@ -99,11 +99,11 @@ them**, so running the code proves nothing about its types. `tsc` is configured 
 used purely as a checker.
 
 The two test commands are split by **network egress**, not by test style: `npm test` runs everything
-that works offline — including the HTTP client's tests, which use a local server — so a network
-outage can never look like a broken game. `npm run test:e2e` is the tier that checks the program
-against the live endpoint and the real command line. [`docs/DESIGN.md`](docs/DESIGN.md) sets out why
-the split falls there, and [`docs/AUDIT.md`](docs/AUDIT.md) maps each requirement to the test that
-covers it.
+that works offline — including the HTTP client's tests and the program's own, both of which use a
+local server, the latter by spawning the CLI at it — so a network outage can never look like a broken
+game. `npm run test:e2e` is the tier that checks the program against the live endpoint.
+[`docs/DESIGN.md`](docs/DESIGN.md) sets out why the split falls there, and
+[`docs/AUDIT.md`](docs/AUDIT.md) maps each requirement to the test that covers it.
 
 That same split decides what CI does. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all
 three commands on every push and pull request, but in two jobs: `npm run typecheck` and `npm test`

@@ -251,18 +251,18 @@ Three tiers, split by what each can prove and what each costs to run:
 | Tier | Location | Command | Network |
 |---|---|---|---|
 | Unit | `src/*.test.ts` | `npm test` | none |
-| Integration | `src/*.test.ts` | `npm test` | loopback only |
+| Integration | `src/deck-source.test.ts`, `src/main.test.ts` | `npm test` | loopback only |
 | E2E | `e2e/blackjack.test.ts` | `npm run test:e2e` | real |
 
 `npm test` stays hermetic — it passes offline, on a plane, in CI without egress. Verified by running
-the suite in a network namespace with nothing but loopback up: 129 tests, all passing. E2E is a
+the suite in a network namespace with nothing but loopback up: 134 tests, all passing. E2E is a
 separate command precisely so a network outage never looks like a broken game.
 
 **Why the integration tier shares `npm test` rather than having its own script.** The split that
 earns a separate command is *network egress*, not test style: one command for everything that runs
 offline, one for everything that needs the internet. That distinction has consequences — it decides
 what CI can run without credentials or a proxy. "Unit versus integration" is a taxonomy nothing acts
-on, and a `test:integration` target would name it without changing what anyone runs. The tier can
+on, and a `test:integration` target would name it without changing what anyone runs. Either file can
 already be run alone with `node --test src/deck-source.test.ts` when diagnosing. Splitting by
 directory instead was considered and rejected: it would move `deck-source.test.ts` away from
 `deck-source.ts`, breaking a co-location convention every other test in the repo follows. (Node
@@ -307,6 +307,47 @@ one may be in use and a low one like `127.0.0.1:1` is rejected as `bad port` bef
 attempted, passing the test for the wrong reason; and `node:test` runs tests within a file strictly
 sequentially, which is what makes one shared server with a per-test reply safe.
 
+### Integration — `main.ts` as a process, against the same kind of server
+
+The same loopback server, one tier up: `src/main.test.ts` spawns `node src/main.ts` and points it at
+a deck the test wrote. Five runs — the spec's own deck end to end, the same deck with the player's
+name left to its default, and one per error class that can reach the program's catch block.
+
+**This reverses an earlier decision, and half of that decision was right.** The original position was
+that a unit test of `main.ts` would have to fake `process` and would then prove only that the fake
+was called. That still holds, and nothing here fakes `process`: the program is spawned, so the argv
+is a real argv, the exit code a real exit code, and the asserted bytes are the bytes a user sees. The
+part that was wrong was the conclusion — that the entry point therefore belonged to the E2E tier
+alone. Three things turned out to be provable offline and were being proven nowhere:
+
+- **A8 had never reached `main.ts`'s catch block in any tier.** `game.test.ts` proves
+  `DeckExhaustedError` is *raised*; the E2E tier proves 52 real cards never raise it. Neither says
+  what the program does when it is raised, and a short deck served on loopback settles it.
+- **A9 was proven at process level for one failure mode out of three.** The E2E tier uses an
+  unresolvable host. A body that arrived and was not a deck, and an HTTP error status, both reached
+  stderr for the first time here.
+- **A10's single trailing newline depended on egress.** The `console.log`-would-double-it bug the
+  code warns about in a comment was caught only by the E2E regex — in the CI job that is allowed to
+  fail. It is now caught by a byte-for-byte assertion in the gating one.
+
+**Why the golden test is duplicated here, when `render.test.ts` refuses to make it.** That refusal
+(below) is an argument about fault localisation *inside one module*: a render test that played a
+round would fail identically whether the scoring or the formatting broke. It holds, and that file
+still imports no runtime value from `game.ts`. The process-level version is a different claim — that
+the rules, the formatter and the wiring between them agree on one deck — and its localisation
+argument runs the other way: with every module beneath it independently proven, this test going red
+while they stay green means the *wiring* is wrong, which is the one fault nothing else can see.
+Measured by mutation: transposing `playRound`'s two arguments, swapping `process.stdout.write` for
+`console.log`, deleting `process.exitCode = 1`, and slicing `process.argv` at 1 instead of 2 each
+turned `npm test` red, and before this file existed all four passed it.
+
+**Cost, and why it is worth paying.** A spawn is ~200ms against ~1ms for an in-process test, taking
+the offline suite from 0.3s to 1.1s. The alternative that would have avoided it — exporting
+`run(argv, stdout, stderr)` from `main.ts` and calling it with string sinks — was rejected twice
+over: it changes production code to suit a test, and it does not even close the gap, because
+`process.argv.slice(2)`, the stream arguments and the `exitCode` assignment would all still sit in an
+untested shim. That shim is precisely where the four mutations above live.
+
 ### E2E — against the live sandbox endpoint
 
 Hits `https://sandbox.getunleash.io/blackjack/shuffle` for real. The deck is randomised per call, so
@@ -325,8 +366,9 @@ these assert what is *stable* rather than a specific outcome:
   does not make (see below): the formatter is proven against hand-built results and the arithmetic
   against hand-built hands, so nothing below this tier proves the two agree on a round nobody
   arranged.
-- **A deck it cannot fetch exits non-zero with an empty stdout** (A9). The only test in the repo
-  that runs `main.ts`'s catch block.
+- **A deck it cannot fetch exits non-zero with an empty stdout** (A9). Specifically an unresolvable
+  host, which is the one failure mode the integration tier above cannot stage — a server on loopback
+  has to be listening to answer at all.
 
 These are the tests that would catch the endpoint returning jokers, lowercase suits, numeric values
 instead of strings, or a deck of a different size. No amount of unit testing can.
@@ -343,12 +385,16 @@ are about any deck it serves, not about a particular one. `node:test` runs tests
 sequentially, which is what makes one `before` hook safe here — the same property the integration
 tier relies on for its shared server.
 
-**The program is spawned, not imported.** `main.ts` runs its work at module scope and communicates
-through `process.exitCode`, stdout and stderr, so importing it would prove nothing about the three
-things worth proving. The test spawns `process.execPath` and reads all three back. `spawn` rather
-than `execFile` because a non-zero exit is *data* in one of these tests, and `execFile` reports it by
-rejecting with an error whose `code` is typed as both a string and a number; `close` gives
-`number | null` and needs no unpicking.
+**The program is spawned, not imported** — here and in `main.test.ts`, for the same reason. `main.ts`
+runs its work at module scope and communicates through `process.exitCode`, stdout and stderr, so
+importing it would prove nothing about the three things worth proving. Both files spawn
+`process.execPath` and read all three back. `spawn` rather than `execFile` because a non-zero exit is
+*data* in these tests, and `execFile` reports it by rejecting with an error whose `code` is typed as
+both a string and a number; `close` gives `number | null` and needs no unpicking.
+
+The two `runCli` helpers are near-identical and stay separate, on the convention every builder in the
+suite follows: test files restate what they need rather than importing it from each other. A shared
+helper would also couple the tier that must keep running offline to the one that must not.
 
 **The constants are restated locally, not imported.** The sandbox URL, the default player name and
 the rank values are all written out again in the E2E file. `cli.test.ts` already does this and gives

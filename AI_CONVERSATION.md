@@ -67,7 +67,8 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    suite run inside a network namespace to prove it is genuinely hermetic.
 8. [End-to-end tests, documentation, and the final pass](docs/conversation/08_e2e_and_final_pass.md)
    — T6: `e2e/blackjack.test.ts`, the tier that hits the live endpoint and runs the program as a
-   process, which is the only coverage `main.ts` has or should have. Includes two decisions I
+   process — which this session concluded was the only coverage `main.ts` has or should have, a
+   claim session 10 takes apart. Includes two decisions I
    overruled the assistant on — the coverage audit gets its own [`AUDIT.md`](docs/AUDIT.md) rather
    than an appendix, and the tier is one file rather than one per module, because an end-to-end test
    covers the seams *between* modules and has nothing to sit beside. Two assertions came out of
@@ -84,3 +85,14 @@ Transcripts live in [`docs/conversation/`](docs/conversation/).
    third party's uptime should not decide whether my build is green. Also records what was left out
    of the workflow and why — no version matrix, no `.nvmrc`, no linter, no coverage gate — and the
    decision not to backfill a `T7` into `TASKS.md` for work that was never in the plan.
+10. [Covering `main.ts` offline](docs/conversation/10_main_coverage.md) — a second bonus round:
+    `src/main.test.ts`, which spawns the real program against a loopback deck server. This one
+    overrules a decision I had written into three documents — that the entry point belongs to the
+    end-to-end tier alone. Half of that decision survives: a unit test faking `process` would still
+    only prove the fake was called. What did not survive is the conclusion, because spawning is not
+    faking, and leaving `main.ts` to the live tier had left A8 unproven at process level in *any*
+    tier, A9 proven for one failure mode out of four, and A10's trailing newline depending on the CI
+    job that is allowed to fail. `main.ts` itself is unchanged; the alternative of refactoring it to
+    accept injected streams was rejected for relocating the gap rather than closing it. Ends with
+    four mutations of `main.ts` that had all passed `npm test` before this session and none of which
+    do now.
