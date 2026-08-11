@@ -18,6 +18,14 @@ TASKS.MD formed a strong base for the rest of the overall project development li
 
 Thank you in advance for taking the time to review my submission! (There is a fair bit of AI dense documentation - please let me know if you'd like me to trim it down :smile: Looking forward to getting your feedback! :raised_hands:
 
+### Edit
+
+After reflecting on the exercise and the game of Blackjack. I realised that most likely the very next step would be to evolve the Blackjack MVP (as per the given spec) into a more complete Blackjack game (e.g. player choices, multiple rounds, etc.)
+
+This sort of extensibility is something that could/should be baked into design of the code from the get-go. To allow for future extensibility, a proposed design, based on a state machine, lives under scratchpad folder.
+
+I did not go down this route as the given spec is quite explicit on the rules of the game, but I would be happy to chat further about this in the interview.
+
 ## Overview
 
 A command-line blackjack game in TypeScript, written as a take-home exercise.
