@@ -27,14 +27,24 @@ import {
 // exactly, which is the point: "how far into the deck we are" is a concept both designs have, and
 // only one of them needed an object to express it.
 
-/**
- * A12: the dealer's name.
- *
- * Redeclared rather than imported — `src/game.ts` keeps its copy private, and exporting a constant
- * to satisfy a design proposal sitting beside the program would be the proposal changing the
- * submission. The duplication is one string, and it is the only one in the fork.
- */
+// The three constants below are redeclared rather than imported. `src/game.ts` keeps its copies
+// private, and exporting them so a design proposal sitting beside the program can reach them would be
+// the proposal changing the submission.
+//
+// The cost, stated plainly because it grew: `PUSH` is user-visible output and `DEALER_STANDS_AT` is a
+// rule. If either drifts from `src/`, the two forks stop playing the same game — and, worse, print
+// differently — for no reason a reader of either file would see. One string was a rounding error; three
+// constants, two of them load-bearing, is the point at which the no-export rule has a real price. It is
+// still the right call *here*, because the fork is a proposal and not a module anyone depends on.
+
+/** A12: the dealer's name. */
 const DEALER_NAME = "Dealer";
+
+/** F3: the dealer draws to 16 and stands on 17 — their own total, not the player's. */
+const DEALER_STANDS_AT = 17;
+
+/** F4: what `winner` says when the round ended level. Nobody won. */
+const PUSH = "Push";
 
 // `PlayerAction` is imported rather than redeclared. The two forks disagree about the *shape* of a
 // round, not about the vocabulary of one — a second `"hit" | "stand"` here would be a difference
@@ -50,13 +60,25 @@ const DEALER_NAME = "Dealer";
 // a field on the turn it hands back.
 //
 // `readonly cursor`, not `Readonly<DeckCursor>`: the field cannot be replaced, and the discipline
-// about not editing what is inside it is the same one that already governs `playerHand` below. A
-// deeper guarantee on this one field would claim something its neighbours do not have.
+// about not editing what is inside it is the same one that already governs the `hand` arrays inside
+// the two participants below. A deeper guarantee on this one field would claim something its
+// neighbours do not have.
+//
+// The two sides are `Participant`s rather than a name and two `Card[]`s — the same vocabulary
+// `src/game.ts` settles into, for the same reason `PlayerAction` is imported rather than redeclared.
+// It is also what makes F8 possible without parallel arrays: "several players" is `Participant[]`,
+// where a name list beside a hand list would be two things nothing keeps in step.
+//
+// The trade, stated because it is the one thing this shape gives up: `score` is *derived*, so unlike a
+// bag of `Card[]`s a state can now be internally inconsistent — a hand and a total that disagree. What
+// guards that is `participant` at the bottom of this file being the only thing that computes a total,
+// so a state is honest as long as every transition builds its sides through it. That is a convention,
+// not something the type enforces, and it is the price of the guard on `stepDealerTurn` being a field
+// read rather than a scoring pass.
 type RoundContext = {
   readonly cursor: DeckCursor;
-  readonly playerName: string;
-  readonly playerHand: Card[];
-  readonly dealerHand: Card[];
+  readonly player: Participant;
+  readonly dealer: Participant;
 };
 
 // A union on `phase`, deliberately — NOT `{ phase: Phase; winner: string | undefined }`.
@@ -81,14 +103,18 @@ export type PlayerTurnState = Extract<RoundState, { phase: "player-turn" }>;
 /** The one state that has a winner. */
 export type SettledState = Extract<RoundState, { phase: "settled" }>;
 
-/** A round before anything has happened to it. The deck is already shuffled (R1–R3). */
+/**
+ * A round before anything has happened to it. The deck is already shuffled (R1–R3).
+ *
+ * Both sides start as participants holding nothing. `score([])` is 0, so an undealt side is a
+ * consistent state rather than a special case the transitions have to know about.
+ */
 export function initialState(deck: Card[], playerName: string): RoundState {
   return {
     phase: "dealing",
     cursor: { deck, drawn: 0 },
-    playerName,
-    playerHand: [],
-    dealerHand: [],
+    player: participant(playerName, []),
+    dealer: participant(DEALER_NAME, []),
   };
 }
 
@@ -141,16 +167,18 @@ function stepDealing(state: RoundState): RoundState {
   const [dealerFirst, afterDealerFirst] = drawFrom(afterPlayerSecond);
   const [dealerSecond, cursor] = drawFrom(afterDealerFirst);
 
+  // Each side is scored once here, from the two cards it was dealt. The name comes off the participant
+  // that was already in the state — `initialState` put it there, holding nothing.
   const dealt = {
     ...state,
     cursor,
-    playerHand: [playerFirst, playerSecond],
-    dealerHand: [dealerFirst, dealerSecond],
+    player: participant(state.player.name, [playerFirst, playerSecond]),
+    dealer: participant(DEALER_NAME, [dealerFirst, dealerSecond]),
   };
 
   // R7: blackjack is 21 from exactly these two cards, and only here. R9: without one, play goes on.
-  const playerHasBlackjack = isBlackjack(dealt.playerHand);
-  const dealerHasBlackjack = isBlackjack(dealt.dealerHand);
+  const playerHasBlackjack = isBlackjack(dealt.player.hand);
+  const dealerHasBlackjack = isBlackjack(dealt.dealer.hand);
   if (playerHasBlackjack || dealerHasBlackjack) {
     // One expression for two rules: R8 gives the dealer the win when both have blackjack, and A4
     // gives it to whichever side holds one alone. Both reduce to "the dealer's blackjack wins".
@@ -159,7 +187,7 @@ function stepDealing(state: RoundState): RoundState {
     return {
       ...dealt,
       phase: "settled",
-      winner: dealerHasBlackjack ? DEALER_NAME : dealt.playerName,
+      winner: dealerHasBlackjack ? DEALER_NAME : dealt.player.name,
     };
   }
 
@@ -185,41 +213,76 @@ function stepPlayerTurn(state: PlayerTurnState, action?: PlayerAction): RoundSta
   }
 
   const [card, cursor] = drawFrom(state.cursor);
-  const playerHand = [...state.playerHand, card];
-  if (isBust(playerHand)) {
-    // R11 + R12 + A7: the dealer never gets a turn; their hand stays at the two dealt cards.
-    return { ...state, phase: "settled", winner: DEALER_NAME, cursor, playerHand };
+  const player = withCard(state.player, card);
+  if (isBust(player.hand)) {
+    // R11 + R12 + A7: the dealer never gets a turn, and `state.dealer` is spread through untouched —
+    // the participant they were dealt is still the participant they have.
+    return { ...state, phase: "settled", winner: DEALER_NAME, cursor, player };
   }
 
   // Surviving the card means another decision, not another card — and 21 is not stood
   // automatically. Whether to stop is the player's question now, and a machine that answered it
   // for them would have quietly reinvented R10.
-  return { ...state, phase: "player-turn", cursor, playerHand };
+  return { ...state, phase: "player-turn", cursor, player };
 }
 
 /**
- * R13 + A13: draw one card while not strictly ahead, else settle.
+ * F3 + A13: draw one card while under 17, else settle.
  *
  * The `while` loop `src/game.ts` writes is a self-transition here — `step` returning
  * `"dealer-turn"` again — which is what makes each of the dealer's cards an observable state. The
  * cost is that the termination argument leaves the function: there is no loop to read, only a
  * driver that trusts this to make progress.
  *
- * Bust is not a separate exit. R12 guarantees the player is at most 21 by the time this phase is
- * reachable, so any dealer total over 21 is already strictly higher and leaves the loop.
+ * F3 makes that cost cheaper to bear, which is the interesting half of doing this change twice. Under
+ * R13 the transition made progress only because the player's total was bounded by R12 — the argument
+ * for why an absent loop terminates reached outside this phase for its premise, which is the worst
+ * possible combination. Now the dealer's total rises by at least 2 a card toward a fixed 17, so the
+ * self-transition terminates for a reason wholly contained in the two lines above it. The fork's stated
+ * cost is unchanged; what it costs to *reason about* went down.
  */
 function stepDealerTurn(state: RoundState): RoundState {
-  if (score(state.dealerHand) <= score(state.playerHand)) {
+  // The guard reads a field rather than calling `score`: the total came with the state, put there by
+  // whichever transition last dealt this side a card.
+  if (state.dealer.score < DEALER_STANDS_AT) {
     const [card, cursor] = drawFrom(state.cursor);
-    return { ...state, phase: "dealer-turn", cursor, dealerHand: [...state.dealerHand, card] };
+    return { ...state, phase: "dealer-turn", cursor, dealer: withCard(state.dealer, card) };
   }
 
-  // The loop exited one of two ways, and R13 names both: the dealer is strictly ahead, or bust.
-  return {
-    ...state,
-    phase: "settled",
-    winner: isBust(state.dealerHand) ? state.playerName : DEALER_NAME,
-  };
+  return { ...state, phase: "settled", winner: decideWinner(state.player, state.dealer) };
+}
+
+/**
+ * F3, F4: who won, once both sides have stopped drawing.
+ *
+ * The dealer's bust is its own branch now. Under R13 a bust dealer was always *also* strictly ahead of
+ * the player, so the two exits collapsed into one and the comment above used to say the bust case could
+ * never be the one that fired. A dealer standing on 17 can bust with the player's total having played
+ * no part in it. Falling through to `PUSH` is F4: neither side ahead, unreachable until F3.
+ *
+ * Identical to `src/game.ts`'s, line for line, and that is the interesting part rather than an
+ * accident. Once both designs carry their two sides as `Participant`s, deciding a round is the same
+ * three comparisons over the same two values — because the rules of settling were never what the two
+ * shapes disagreed about. What differs is how many of the round's moments exist as data on the way
+ * here, and this function sees none of that.
+ *
+ * The bust check is not an optimisation of the comparisons below: a bust dealer is over 21 and R12 caps
+ * the player at 21, so `dealer.score > player.score` is true exactly when the dealer has lost, and
+ * would award them the round.
+ */
+function decideWinner(player: Participant, dealer: Participant): string {
+  if (isBust(dealer.hand)) {
+    return player.name;
+  }
+
+  if (dealer.score > player.score) {
+    return DEALER_NAME;
+  }
+  if (dealer.score < player.score) {
+    return player.name;
+  }
+
+  return PUSH;
 }
 
 /**
@@ -262,19 +325,16 @@ export function advance(state: RoundState): PlayerTurnState | SettledState {
  * No non-null assertion needed: only the `"settled"` member of the union has a `winner`.
  */
 export function toResult(state: SettledState): RoundResult {
-  return {
-    winner: state.winner,
-    dealer: participant(DEALER_NAME, state.dealerHand),
-    player: participant(state.playerName, state.playerHand),
-  };
+  return { winner: state.winner, dealer: state.dealer, player: state.player };
 }
 
 /**
  * The live turn, as `src/render.ts` wants it — so the fork prints through the submission's
  * formatter rather than growing a second one that could disagree with it about R15.
  *
- * A rearrangement and nothing more: both designs hold the same `DeckCursor` and disagree only about
- * what sits beside it, so nothing here is invented to satisfy a parameter.
+ * A rearrangement and nothing more — and less of one than it used to be. Both designs now hold two
+ * `Participant`s and the same `DeckCursor`, so this copies three fields and adds a tag; nothing is
+ * built to satisfy a parameter, and nothing is scored on the way out.
  *
  * The cursor is copied rather than passed by reference, which is the one line `DeckCursor`'s
  * mutability costs the fork. `src/game.ts` declares its fields writable because `draw` advances
@@ -289,15 +349,37 @@ export function toResult(state: SettledState): RoundResult {
 export function toPlayerTurn(state: PlayerTurnState): PlayerTurn {
   return {
     status: "player-turn",
-    player: participant(state.playerName, state.playerHand),
-    dealer: participant(DEALER_NAME, state.dealerHand),
+    player: state.player,
+    dealer: state.dealer,
     cursor: { ...state.cursor },
   };
 }
 
-/** The one place a hand is scored for the output, so no two states can disagree about a total. */
+/** The one place a hand is scored, so no two states can disagree about a total. */
 function participant(name: string, hand: Card[]): Participant {
   return { name, hand, score: score(hand) };
+}
+
+/**
+ * A side with one more card, re-scored.
+ *
+ * Worth being accurate about what this is for, because the obvious answer is wrong. It is not what
+ * keeps `Participant.score` honest — `participant` above is, being the only thing that computes a
+ * total, and inlining `participant(state.player.name, [...state.player.hand, card])` at both call
+ * sites would be exactly as correct. Nor does it enforce anything: a call site can still spread
+ * `{ ...state.player, hand: [...] }` and keep the stale score. No helper here can prevent that.
+ *
+ * What it does buy is that `name` and `hand` come from the *same* side. Inlined, they are two
+ * independent arguments, and `participant(state.player.name, [...state.dealer.hand, card])` compiles.
+ * This fork appends to both sides, in two different transitions, so that mismatch is reachable here in
+ * a way it is not in `src/game.ts`, where only `hit` ever grows a hand and the function it sits in
+ * names whose it is.
+ *
+ * A thin reason for a helper, and it is a fair thing to be challenged on. F5 would strengthen it —
+ * dealing card by card so the tracer shows the alternation turns two append sites into six.
+ */
+function withCard(side: Participant, card: Card): Participant {
+  return participant(side.name, [...side.hand, card]);
 }
 
 // ---------------------------------------------------------------------------------------------

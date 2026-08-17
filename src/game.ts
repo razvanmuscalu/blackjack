@@ -20,6 +20,12 @@ import { isBlackjack, isBust, score } from "./hand.ts";
 /** A12: the dealer's name, in both the participant line and as a winner. Not configurable. */
 const DEALER_NAME = "Dealer";
 
+/** F3: the dealer draws to 16 and stands on 17 — their own total, not the player's. */
+const DEALER_STANDS_AT = 17;
+
+/** F4: what `winner` says when the round ended level. Nobody won. */
+const PUSH = "Push";
+
 /** One side of the round, as it stands. */
 export type Participant = {
   name: string;
@@ -35,9 +41,17 @@ export type Participant = {
 /**
  * The finished round.
  *
- * `winner` is a name rather than a side, because R15 prints a name. A5: there is always exactly one
- * — the dealer's loop can only exit strictly ahead or bust, so a tie is not a state the rules can
- * produce, and there is nothing here to express one.
+ * `winner` is a name rather than a side, because R15 prints a name.
+ *
+ * F4: it can now also be the literal `PUSH`. A5 said a tie was not a state the rules could produce —
+ * true while R13 stopped the dealer the moment they passed the player, and false as of F3, which lets
+ * both sides stand on the same total. The sentinel is the cheapest thing that expresses "nobody": no
+ * type changes, so nothing downstream had to be touched to print it.
+ *
+ * The cost, stated: `winner` is a `string`, so a player named `Push` is indistinguishable from a tie.
+ * `string | undefined`, or a `{ won } | { push }` union like `Round` below, would make that
+ * impossible rather than merely unlikely — and would cost every caller a branch for a case the brief
+ * never asks about.
  */
 export type RoundResult = {
   winner: string;
@@ -160,7 +174,16 @@ export function startRound(deck: Card[], playerName: string): Round {
   const playerHand: Card[] = [draw(cursor), draw(cursor)];
   const dealerHand: Card[] = [draw(cursor), draw(cursor)];
 
+  // Both hands are final as far as the deal is concerned, so both become participants here — once,
+  // whichever of the two exits below is taken.
+  const player = participant(playerName, playerHand);
+  const dealer = participant(DEALER_NAME, dealerHand);
+
   // R7: blackjack is 21 from exactly these two cards, and only here. R9: without one, play goes on.
+  //
+  // `isBlackjack` rather than `player.score === 21 && player.hand.length === 2`, which would save a
+  // scoring pass: R7 is a rule, and spelling it out inline to reuse a total would trade a named rule
+  // for an arithmetic coincidence at the one place the rule is applied.
   const playerHasBlackjack = isBlackjack(playerHand);
   const dealerHasBlackjack = isBlackjack(dealerHand);
   if (playerHasBlackjack || dealerHasBlackjack) {
@@ -168,10 +191,10 @@ export function startRound(deck: Card[], playerName: string): Round {
     // gives it to whichever side holds one alone. Both reduce to "the dealer's blackjack wins".
     // Neither side draws again, and the player is never asked.
     const winner = dealerHasBlackjack ? DEALER_NAME : playerName;
-    return settle(winner, playerName, playerHand, dealerHand);
+    return settle(winner, player, dealer);
   }
 
-  return turn(playerName, playerHand, dealerHand, cursor);
+  return turn(player, dealer, cursor);
 }
 
 /**
@@ -204,38 +227,85 @@ function hit(playerTurn: PlayerTurn): Round {
   // reaches back and mutates its own argument is a bad thing to have to explain.
   const cursor: DeckCursor = { ...playerTurn.cursor };
   const playerHand = [...playerTurn.player.hand, draw(cursor)];
+  const player = participant(playerTurn.player.name, playerHand);
 
+  // `playerTurn.dealer` travels into both exits untouched rather than being rebuilt from its hand.
+  // R12 and A7 are exactly the guarantee that makes it safe: the dealer does not act while the player
+  // is still deciding, so the participant they were dealt is still the participant they have.
   if (isBust(playerHand)) {
-    return settle(DEALER_NAME, playerTurn.player.name, playerHand, playerTurn.dealer.hand);
+    // R11: a bust player loses no matter what the dealer holds.
+    return settle(DEALER_NAME, player, playerTurn.dealer);
   }
 
-  return turn(playerTurn.player.name, playerHand, playerTurn.dealer.hand, cursor);
+  return turn(player, playerTurn.dealer, cursor);
 }
 
 /**
  * The player is done, so the dealer plays and the round ends here.
  *
  * R12: the player has not busted — `hit` settles that case before this is reachable.
- * R13: the dealer draws until strictly ahead of the player.
  *
- * Bust needs no separate test: R12's guarantee means the player's score is at most 21, so any dealer
- * total over 21 is already strictly higher and exits the loop. Written as two clauses, the bust half
- * could never be the one that fired.
+ * F3: the dealer draws to 16 and stands on 17, which is the real rule and not R13's. The difference is
+ * not a detail — R13's dealer reads the player's total and draws until it beats it, so it can only
+ * ever finish ahead or bust, and it can spend as many cards as that takes. This one plays its own hand
+ * and stops, which is why the comparison at the end (`decideWinner`) had to be written at all.
  */
 function stand(playerTurn: PlayerTurn): Round {
   // Copies again, as in `hit`, and for the same reason.
   const cursor: DeckCursor = { ...playerTurn.cursor };
   const dealerHand = [...playerTurn.dealer.hand];
 
-  // A13: the condition is tested before drawing. Nothing in this loop needs a card it has not
-  // earned, and a do-while would deal one to a dealer already ahead.
-  while (score(dealerHand) <= playerTurn.player.score) {
+  // A13: the condition is tested before drawing. A do-while would deal a card to a dealer who is
+  // already standing — with a hand of 17 dealt outright, that is a card they never earned.
+  while (score(dealerHand) < DEALER_STANDS_AT) {
     dealerHand.push(draw(cursor));
   }
 
-  // The loop exited one of two ways, and R13 names both: the dealer is strictly ahead, or bust.
-  const winner = isBust(dealerHand) ? playerTurn.player.name : DEALER_NAME;
-  return settle(winner, playerTurn.player.name, playerTurn.player.hand, dealerHand);
+  // The dealer's hand stops changing here, so this is where it becomes a participant. Everything
+  // downstream — the comparison below, and the result it settles into — reads that total rather than
+  // scoring the same cards again. The player needs no such line: they stood, so the participant on the
+  // turn that came in is already final.
+  const dealer = participant(DEALER_NAME, dealerHand);
+  return settle(decideWinner(playerTurn.player, dealer), playerTurn.player, dealer);
+}
+
+/**
+ * F3, F4: who won, once both sides have stopped drawing.
+ *
+ * The only place in the program that compares two hands. The three other ways a round ends already
+ * know their winner from the rule that ended them — a blackjack, or a bust — which is why `settle`
+ * still takes a winner rather than deriving one.
+ *
+ * The dealer's bust is its own branch now, and that is the part F3 changed. Under R13 a bust dealer
+ * was always *also* strictly ahead of the player, so the two exits collapsed into one and DESIGN.md
+ * argued the bust clause could never be the one that fired. A dealer standing on 17 can bust with the
+ * player's total having played no part in it, so the case has to be written.
+ *
+ * Falling through to `PUSH` is F4: neither side ahead. Unreachable until this change, which is exactly
+ * why the tie was deferred rather than written speculatively — it would have been dead code with no
+ * way to test it.
+ *
+ * Both sides arrive already scored, so this reads as a comparison of two participants and computes
+ * nothing. That is only true because each caller built its side when the hand became final; it is the
+ * shape of the file rather than a property of this function.
+ */
+function decideWinner(player: Participant, dealer: Participant): string {
+  // Not an optimisation of the comparison below — the case it catches would otherwise come out
+  // *backwards*. A bust dealer is over 21 and R12 caps the player at 21, so `dealer.score >
+  // player.score` is true whenever the dealer busts, and would award them the round they just lost.
+  if (isBust(dealer.hand)) {
+    return player.name;
+  }
+
+  // Past the bust check both totals are at most 21, so a plain comparison decides it.
+  if (dealer.score > player.score) {
+    return DEALER_NAME;
+  }
+  if (dealer.score < player.score) {
+    return player.name;
+  }
+
+  return PUSH;
 }
 
 /**
@@ -254,48 +324,39 @@ function draw(cursor: DeckCursor): Card {
 }
 
 /**
- * A round waiting on the player, with the score computed once.
+ * A round waiting on the player.
+ *
+ * Takes both sides already scored rather than building them from names and hands. That is the rule the
+ * whole file now follows: a hand becomes a `Participant` at the moment it stops changing, and travels
+ * as one from there. It means a hand that two states share — the dealer's, across every turn of a
+ * player who keeps hitting — is scored once rather than once per state.
  *
  * The cursor is stored as given rather than copied again. Both callers — `startRound` and `hit` — pass
  * a local they made themselves and do not touch afterwards, so a defensive copy here would guard
  * against nothing. That is a caller-side invariant rather than something this function can enforce,
  * which is why it is written down.
  */
-function turn(
-  playerName: string,
-  playerHand: Card[],
-  dealerHand: Card[],
-  cursor: DeckCursor,
-): PlayerTurn {
-  return {
-    status: "player-turn",
-    player: participant(playerName, playerHand),
-    dealer: participant(DEALER_NAME, dealerHand),
-    cursor,
-  };
+function turn(player: Participant, dealer: Participant, cursor: DeckCursor): PlayerTurn {
+  return { status: "player-turn", player, dealer, cursor };
 }
 
 /**
  * A round that is over.
  *
- * The only place a `RoundResult` is built, so the four ways a round can end cannot disagree about
- * what a hand was worth. The winner is passed in rather than decided here: each caller knows why it
- * won, and re-deriving that from the hands would be a second opinion.
+ * The only place a `RoundResult` is built, so the four ways a round can end cannot disagree about the
+ * *shape* of one — the field order, and `Round`'s settled tag.
+ *
+ * It used to guarantee more than that: it took two hands and scored them, so it was also the reason no
+ * two endings could disagree about what a hand was worth. That guarantee did not weaken, it moved —
+ * `participant()` below is now the only thing in the program that scores a hand headed for output, and
+ * each caller invokes it once, when its hand is final. Building participants here meant rebuilding ones
+ * the caller was already holding.
+ *
+ * The winner is passed in rather than decided here: each caller knows why it won, and re-deriving that
+ * from the hands would be a second opinion.
  */
-function settle(
-  winner: string,
-  playerName: string,
-  playerHand: Card[],
-  dealerHand: Card[],
-): Round {
-  return {
-    status: "settled",
-    result: {
-      winner,
-      dealer: participant(DEALER_NAME, dealerHand),
-      player: participant(playerName, playerHand),
-    },
-  };
+function settle(winner: string, player: Participant, dealer: Participant): Round {
+  return { status: "settled", result: { winner, dealer, player } };
 }
 
 function participant(name: string, hand: Card[]): Participant {

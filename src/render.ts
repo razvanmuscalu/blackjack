@@ -102,6 +102,9 @@ export function renderPlayerTurn(playerTurn: PlayerTurn): string {
  * unconditionally, and A7 keeps both lines present even when the dealer never played.
  *
  * A12: `winner` is already the literal `Dealer` when the dealer won, so nothing here decides a name.
+ * F4: it is the literal `Push` when nobody did, so `Winner: Push` needs no branch either — the whole
+ * of the tie's rendering is `game.ts` having chosen a string this module can print unchanged. R15
+ * defines no output for a level round, so that word is invented, in the same way F2's `??` is.
  *
  * Returns the trailing newline as part of the string, so the caller writes it verbatim rather than
  * adding a line ending of its own.

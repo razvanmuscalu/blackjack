@@ -120,15 +120,17 @@ Here it is one call, with a deck of exactly the one card the rule turns on:
 ```ts
 test("F2/R11: hitting into a bust settles for the dealer", () => {
   const state = {
-    phase: "player-turn", playerHand: [HK, HQ], dealerHand: [S2, S3],
-    cursor: { deck: [H5], drawn: 4 }, playerName: "Player",
+    phase: "player-turn",
+    player: { name: "Player", hand: [HK, HQ], score: 20 },
+    dealer: { name: "Dealer", hand: [S2, S3], score: 5 },
+    cursor: { deck: [H5], drawn: 4 },
   } as const;
 
   const next = step(state, "hit");
 
   assert.equal(next.phase, "settled");
   assert.equal(next.phase === "settled" && next.winner, "Dealer");
-  assert.deepEqual(next.dealerHand, [S2, S3]);   // R12 + A7: the dealer never played
+  assert.deepEqual(next.dealer.hand, [S2, S3]);   // R12 + A7: the dealer never played
 });
 ```
 
@@ -137,13 +139,25 @@ the rule rather than checking that a loop it does not care about declined to run
 point tests the same way: `step(state).phase === "player-turn"` with the hands unchanged, one call,
 no deck needed at all.
 
-The catch, and it is still the reason this shape was not chosen for the submission: `dealerHand` and
-`playerName` are in that fixture because the *type* demands them, not because the rule cares — only
-the cursor's deck and `playerHand` are load-bearing. Every transition test carries the whole context
-whether it needs it or not, and a state machine's fixtures drift toward "construct the universe" as
-the context grows. Sharing `DeckCursor` with `src/` softened this a little — two of the fixture's
-fields now arrive as one named thing — but softened is not solved. F2 pushed the other way: the
-context now has to survive being handed to a human and handed back.
+The catch, and it is still the reason this shape was not chosen for the submission: the whole `dealer`
+is in that fixture because the *type* demands it, not because the rule cares — only the cursor's deck
+and the player's hand are load-bearing. Every transition test carries the whole context whether it
+needs it or not, and a state machine's fixtures drift toward "construct the universe" as the context
+grows. Sharing `DeckCursor` with `src/` softened this a little — two of the fixture's fields arrive as
+one named thing — but softened is not solved. F2 pushed the other way: the context now has to survive
+being handed to a human and handed back.
+
+Moving the context from loose `Card[]`s to two `Participant`s pushed the other way again, and the cost
+is worth naming because it lands on exactly this argument. `score` is **derived**, so those two `score:`
+fields are the fixture asserting something it should be computing. Write `score: 19` next to `[HK, HQ]`
+and nothing fails — not the compiler, which sees a well-typed `Participant`, and not the test, which
+goes on to exercise a state the machine could never have produced. The `Card[]` version could not lie
+that way: there was no total to get wrong.
+
+The mitigation, if tests come back, is to export `participant()` so a fixture reads
+`player: participant("Player", [HK, HQ])` and derives what should be derived. Deliberately not done
+yet — nothing on this branch consumes it, and an export with no caller is a guess about a test that
+does not exist. Worth knowing the answer is one line away.
 
 ## One coupling this fork exposes
 
