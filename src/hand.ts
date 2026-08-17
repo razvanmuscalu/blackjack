@@ -1,17 +1,22 @@
 // What a hand of cards is worth, and the two questions the rules ask about it.
 //
-// Pure arithmetic over an array — no I/O, no state. This is also the seam the real ace rule (F1)
-// would be implemented behind: `score` is the only function in the program that decides what a
-// collection of cards totals.
+// Pure arithmetic over an array — no I/O, no state. This is also the seam the real ace rule (F1) is
+// implemented behind: `score` is the only function in the program that decides what a collection of
+// cards totals, so soft aces landed here and changed nothing else.
 
 import { cardValue, type Card } from "./card.ts";
 
 /**
- * R5, A1: the hand's total.
+ * R5, F1: the hand's total, with soft aces.
  *
- * A plain sum, because A1 fixes every card at a single value — an Ace is 11 whether or not that
- * busts the hand, so there is no second pass to reconsider. The real rule, where an Ace drops to 1
- * to save a hand, is F1 in the backlog and lands here and nowhere else.
+ * A sum, then a second pass. Each Ace enters at 11 (R5) and drops to 1 while the hand would otherwise
+ * bust — the real rule, implemented here rather than deferred as A1 originally had it. A departure
+ * from the brief, and the only one: R5 never mentions 1, so a reference implementation reading A1
+ * literally would score an ace-heavy hand differently.
+ *
+ * The demotion is a subtraction rather than a re-sum because 11 to 1 is worth exactly 10, every time.
+ * One ace at a time, and only while the hand is still bust, so `A,A,9` is 21 and not 11 — demoting
+ * more aces than the hand needs would throw away a total that was already good.
  *
  * Razvan comment: I originally had a reduce function in here but I replaced with a for loop as it's
  * closer to my latest commercial experience which is in Go. I have mostly done this for the purpose

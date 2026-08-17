@@ -1,8 +1,14 @@
-// The command line, parsed.
+// The user's text, parsed.
 //
-// Pure: it reads an array of strings and returns two strings. Nothing here touches `process` — the
-// caller passes `process.argv.slice(2)` in — so every branch is reachable from a plain array and the
-// defaults (R2, A3) are provable without spawning anything.
+// Two kinds of it: the command line the program started with, and — since F2 — the answers typed at
+// the hit-or-stand prompt. Both are strings a human wrote that have to become values the rules can
+// use, and neither is a rule of blackjack, so both live here rather than in `game.ts`.
+//
+// Pure: nothing here touches `process` or reads a stream. The caller passes `process.argv.slice(2)`
+// and each line of input in, so every branch is reachable from a plain string and the defaults
+// (R2, A3) are provable without spawning anything.
+
+import { type PlayerAction } from "./game.ts";
 
 /** R2: the deck the brief names when the command line does not. */
 const DEFAULT_DECK_URL = "https://sandbox.getunleash.io/blackjack/shuffle";
@@ -43,4 +49,29 @@ export function parseArgs(argv: string[]): CommandLine {
     deckUrl: deckUrl ?? DEFAULT_DECK_URL,
     playerName: playerName ?? DEFAULT_PLAYER_NAME,
   };
+}
+
+/**
+ * F2: one typed answer, as an action — or `undefined` if it was neither.
+ *
+ * `undefined` rather than a thrown error or a silent default: an answer the program does not
+ * understand is a reason to ask again, not a reason to fail the round, and certainly not a reason to
+ * pick a card on the player's behalf. The caller owns the re-prompt; this function only decides
+ * whether the line said anything.
+ *
+ * Trimmed and lowercased because a terminal answer arrives with the newline still attached and
+ * nobody types consistent case. The single letters are accepted for the same reason every card game
+ * accepts them.
+ */
+export function parsePlayerAction(line: string): PlayerAction | undefined {
+  switch (line.trim().toLowerCase()) {
+    case "hit":
+    case "h":
+      return "hit";
+    case "stand":
+    case "s":
+      return "stand";
+    default:
+      return undefined;
+  }
 }

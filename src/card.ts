@@ -29,7 +29,11 @@ export type Rank = z.infer<typeof RankSchema>;
 export type Card = z.infer<typeof CardSchema>;
 
 // R5: face cards are 10, an Ace is 11, number cards are their number.
-// A1: an Ace is *always* 11 — never demoted to 1 — so a hand of A,A scores 22 and busts.
+//
+// One value per rank, and an Ace's is 11. That is the whole of what this table can say: whether an
+// Ace should count 1 instead is a question about the hand it sits in, not about the card, so F1's
+// demotion lives in `score()` in `hand.ts`. A card knows what it is worth; only a hand knows what it
+// is worth *here*.
 //
 // Typed as `Record<Rank, number>` rather than left to inference: the compiler then rejects this
 // object if a rank is missing, so adding a rank to RankSchema forces a value to be chosen for it.
@@ -57,7 +61,7 @@ const SUIT_LETTERS: Record<Suit, string> = {
   DIAMONDS: "D",
 };
 
-/** R5, A1: what a card is worth. */
+/** R5: what a card is worth on its own — an Ace at 11, before `score()` reconsiders it (F1). */
 export function cardValue(card: Card): number {
   return RANK_VALUES[card.value];
 }
