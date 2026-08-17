@@ -20,8 +20,18 @@ import { cardValue, type Card } from "./card.ts";
  */
 export function score(hand: Card[]): number {
   let total = 0;
+  let aces = 0;
   for (const card of hand) {
     total += cardValue(card);
+    if (card.value === "A") {
+      aces += 1;
+    }
+  }
+  // F1: each demotion is worth exactly 10 (11 -> 1), so demote one ace at a time until the hand
+  // survives or there are no aces left holding an 11.
+  while (total > 21 && aces > 0) {
+    total -= 10;
+    aces -= 1;
   }
   return total;
 }
