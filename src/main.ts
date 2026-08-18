@@ -31,12 +31,13 @@ const ACTION_HELP = 'blackjack: answer "hit" or "stand"\n';
  * remains a property of the shape of this function rather than a promise made in a comment.
  */
 async function main(): Promise<void> {
-  const { deckUrl, playerName } = parseArgs(process.argv.slice(2));
+  const { deckUrl, playerNames } = parseArgs(process.argv.slice(2));
   const deck = await fetchDeck(deckUrl);
 
-  // R7, A4: a round can be over before anybody is asked anything, and then no terminal is touched at
-  // all. Hence the branch rather than a loop that would open stdin only to find it had nothing to do.
-  const round = startRound(deck, playerName);
+  // R7, R8, A4: a round can be over before anybody is asked anything — a dealer blackjack settles the
+  // whole table. Hence the branch rather than a loop that would open stdin only to find it had nothing
+  // to do.
+  const round = startRound(deck, playerNames);
   const result = round.status === "settled" ? round.result : await askUntilSettled(round);
 
   // `process.stdout.write`, not `console.log`: `renderResult` already ends with the single trailing
@@ -45,7 +46,11 @@ async function main(): Promise<void> {
 }
 
 /**
- * F2: play the round out against whoever is at the other end of stdin.
+ * F2, F8: play the round out against whoever is at the other end of stdin.
+ *
+ * One loop for the whole table, not one per player. It asks whoever `game.ts` says is active and feeds
+ * the answer back; who that is, and when the seat moves on, is a rule and stays in the rules module.
+ * That is what kept F8 to two lines here — this file never learned that there is more than one player.
  *
  * Prompts go to **stderr**, not stdout. The program is still one round printing one result, so stdout
  * stays exactly that result and `blackjack | grep Winner` keeps working while the conversation happens

@@ -131,7 +131,7 @@ multi-round state. Only becomes real alongside F6.
 
 ---
 
-### F10 — Fetch resilience
+### F10 — Fetch resilience/cle
 
 A timeout and a bounded retry on the deck GET. Today it fails fast (A9).
 
@@ -141,3 +141,25 @@ notices in a one-shot CLI.
 
 **What it changes.** `fetchDeck` in `src/deck-source.ts`: an `AbortSignal.timeout()` and a small
 retry loop over retryable statuses. Self-contained, roughly a dozen lines.
+
+---
+
+### F11 — Naturals resolved at the deal
+
+A player dealt blackjack is never asked hit-or-stand. Their hand is settled where it lands, which is
+what a real table does — a natural is paid before anybody else acts, and there is no decision to make.
+
+**Why deferred.** F8 needed *a* rule for player blackjacks the moment there was more than one player,
+and picked the cheap one: a dealer's natural still ends the round for everybody (R8, A4), and a
+player's natural is honoured at settlement by `decideOutcome`, where it beats a three-card dealer 21
+rather than pushing it (R7). Two lines, no new state — against this, which needs some.
+
+**What it changes.** `PlayerTurn` would have to say which seats are still playing, so `advance` can
+skip the ones that are not: `players` becomes something like `{ participant, status: "playing" |
+"blackjack" }[]`, and every function that rebuilds a player carries the status along. That state
+exists for exactly one rule, which is the argument against it and the reason this is written down
+rather than built.
+
+**The visible cost of not having it.** A player dealt `CA,S10` is still asked, and can still hit. F1's
+soft ace means they do not even bust for it — the Ace drops to 1 and 21 becomes 12. A round where
+somebody threw away a natural is a round this program allowed.

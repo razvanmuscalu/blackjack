@@ -10,6 +10,12 @@
 // it with `applyPlayerAction`. The impurity stays in `main.ts`, where the terminal is; everything here
 // is still a total function over values.
 //
+// F8: the table now seats any number of players against the one dealer, so the round holds a *list* of
+// players and an index saying whose decision it is waiting on. The change reads as small because F3
+// went first: R13's dealer drew "until higher than the player", which has no meaning against four of
+// them, while a dealer who plays their own hand to 17 does not care how many people are sitting there.
+// That is the whole reason F3 was a prerequisite rather than a nicety.
+//
 // The cost, stated: the program's dataflow now loops back. `main.ts` calls into this module, gets a
 // turn, and calls in again. R10's disappearance is the other cost — the fixed rule is gone rather than
 // kept as a default, because two ways to play one round is two things to explain.
@@ -23,8 +29,8 @@ const DEALER_NAME = "Dealer";
 /** F3: the dealer draws to 16 and stands on 17 — their own total, not the player's. */
 const DEALER_STANDS_AT = 17;
 
-/** F4: what `winner` says when the round ended level. Nobody won. */
-const PUSH = "Push";
+/** R6: everyone is dealt two cards before anybody decides anything. */
+const CARDS_PER_HAND = 2;
 
 /** One side of the round, as it stands. */
 export type Participant = {
@@ -36,27 +42,52 @@ export type Participant = {
    * decided winner drift apart.
    */
   score: number;
+  /**
+   * F8: how this player's round ended, against the dealer.
+   *
+   * Optional, and the reason is the whole trade this field represents. A `Participant` is also the
+   * dealer, who can never have an outcome — `win/lose/push` is a relation *to* them, so there is nothing
+   * true to put here — and it is every player during a `PlayerTurn`, before the dealer has stood and
+   * before any outcome exists. Set in exactly one place, `withOutcome`, called only when a round settles.
+   *
+   * The cost, stated: a settled player and a live player are now the same type, told apart by whether a
+   * field happens to be set. The alternative was a second type — `PlayerResult = { player, outcome }` —
+   * which made that distinction the compiler's business at the price of a type whose only job was to say
+   * "and how it ended". One type won; this comment is what the compiler used to do.
+   */
+  outcome?: Outcome;
 };
+
+/**
+ * F8: how one player finished, against the dealer.
+ *
+ * This replaces the single `winner` name a two-handed round could get away with. With several players
+ * there is no such thing as *the* winner — the dealer can be ahead of one seat and behind another at
+ * the same time — so the result each player gets is their own relation to the dealer's hand.
+ *
+ * `push` is F4's tie, now a value in its own right rather than the `"Push"` sentinel `winner` used to
+ * carry. That sentinel could be confused with a player actually named Push; this cannot.
+ */
+export type Outcome = "win" | "lose" | "push";
 
 /**
  * The finished round.
  *
- * `winner` is a name rather than a side, because R15 prints a name.
- *
- * F4: it can now also be the literal `PUSH`. A5 said a tie was not a state the rules could produce —
- * true while R13 stopped the dealer the moment they passed the player, and false as of F3, which lets
- * both sides stand on the same total. The sentinel is the cheapest thing that expresses "nobody": no
- * type changes, so nothing downstream had to be touched to print it.
- *
- * The cost, stated: `winner` is a `string`, so a player named `Push` is indistinguishable from a tie.
- * `string | undefined`, or a `{ won } | { push }` union like `Round` below, would make that
- * impossible rather than merely unlikely — and would cost every caller a branch for a case the brief
- * never asks about.
+ * F8: the dealer stays a field of its own rather than becoming the first element of `players`, and
+ * that is a claim rather than a layout choice. An `Outcome` is a relation *to the dealer*, so the
+ * dealer has none to record — folding them in would mean an `outcome` that is undefined for exactly
+ * one element by convention, and `render.ts` learning that convention to know which line to print
+ * with three fields and which with four. `PlayerTurn` below has to separate them anyway: the dealer's
+ * hole card is hidden, they are never prompted, and they play last and by rule.
  */
 export type RoundResult = {
-  winner: string;
   dealer: Participant;
-  player: Participant;
+  /**
+   * Every player, each carrying the `outcome` they finished with. The same `Participant[]` a
+   * `PlayerTurn` holds, structurally — what makes these the *settled* seats is that `withOutcome` has
+   * been over them, which is a fact about how they were built rather than one the type records.
+   */
+  players: Participant[];
 };
 
 /** F2: the two things a player can do. R11 and R12 are the consequences of each. */
@@ -69,8 +100,8 @@ export type PlayerAction = "hit" | "stand";
  *
  * It is an object rather than a bare number because `draw` has to advance it, and JavaScript gives a
  * callee no way to advance a caller's number — there is no out-parameter for a primitive. That is the
- * only reason this type exists, and it is what lets A8's bounds check live in one place while R6's
- * deal stays a single line.
+ * only reason this type exists, and it is what lets A8's bounds check live in one place while the
+ * deal stays a loop of single `draw` calls.
  *
  * Mutable, and never shared. Every function that draws copies the cursor it was given, advances the
  * copy, and puts the copy in the round it returns, so nothing changes underneath a value someone else
@@ -82,7 +113,7 @@ export type DeckCursor = {
 };
 
 /**
- * A round that has stopped because it needs the player's decision.
+ * A round that has stopped because it needs a player's decision.
  *
  * Everything needed to resume travels in here, which is the whole trade F2 makes: the deck cursor
  * that used to be a closure inside one long function is now a field on a value somebody else holds.
@@ -90,13 +121,25 @@ export type DeckCursor = {
 export type PlayerTurn = {
   status: "player-turn";
   /**
-   * The player as they stand — a `Participant`, not a name and a hand, so `render.ts` formats a turn
-   * with the same code it formats a result, and the score is still computed in exactly one module.
+   * F8: every player at the table, in seat order — the order they were dealt and the order they act.
+   *
+   * `Participant`s, not names and hands, so `render.ts` formats a turn with the same code it formats a
+   * result, and the score is still computed in exactly one module.
+   *
+   * None of them carries an `outcome` here — no outcome exists until the dealer has stood — and the type
+   * no longer says so. That is what merging `PlayerResult` into `Participant` gave up: a live seat and a
+   * settled seat are the same type, and the difference is a field's presence rather than a signature.
    */
-  player: Participant;
+  players: Participant[];
   /**
-   * The dealer as they stand, in the same shape as `player` above — R6 dealt them two cards, and R12
-   * means they will not touch them until the player is done.
+   * F8: which seat the round is waiting on. Always a valid index into `players` — a turn only exists
+   * while somebody still has a decision to make, and `advance` settles the round instead of building
+   * one when the index runs past the last seat.
+   */
+  active: number;
+  /**
+   * The dealer as they stand — R6 dealt them two cards, and R12 means they will not touch them until
+   * every player is done.
    *
    * A scored `Participant` even though the score is not printed until the round ends. The hand is here
    * either way, so the total is derivable either way, and withholding it from the type would buy
@@ -126,7 +169,7 @@ export type SettledRound = {
 };
 
 /**
- * A round is either waiting on the player or over. There is no third state.
+ * A round is either waiting on a player or over. There is no third state.
  *
  * A sum type — `sealed trait` in Scala, `sealed interface` in Java, and nothing at all in Go, which is
  * why the shape reads as unfamiliar from that direction. The alternative Go forces is one struct with
@@ -143,10 +186,9 @@ export type Round = PlayerTurn | SettledRound;
  * Unlike `DeckParseError` this carries no `reason` — there is exactly one way to run out of cards,
  * so the class itself is the discriminator and a union of one member would be noise.
  *
- * Still unreachable with the 52 cards the endpoint sends, even though F2 lets the player ask for cards
- * indefinitely: R11 ends the round on a bust, and only the four Aces are ever worth 1, so a surviving
- * hand runs out of cheap cards long before the deck runs out of cards. Player agency did not widen
- * this, which is the more interesting half of the answer.
+ * F8 is the first change that makes this genuinely reachable rather than theoretically so. Two hands
+ * out of 52 cards could never exhaust a deck; seven players hitting into hard hands can. The rule did
+ * not change — the table got big enough to test it.
  */
 export class DeckExhaustedError extends Error {
   /** How many cards the deck held. The round needed one more. */
@@ -160,48 +202,50 @@ export class DeckExhaustedError extends Error {
 }
 
 /**
- * Deal, and either settle on a blackjack or hand the round to the player.
+ * Deal, and either settle on the dealer's blackjack or hand the round to the first player.
  *
  * A2: index 0 is the top of the deck and draws proceed forwards — the response is already shuffled,
  * so the list order is the deal order.
+ *
+ * F8: `playerNames` rather than one name. Seat order is argument order, and it decides who gets which
+ * card, so it is not cosmetic on a fixed deck.
  */
-export function startRound(deck: Card[], playerName: string): Round {
+export function startRound(deck: Card[], playerNames: string[]): Round {
   const cursor: DeckCursor = { deck, drawn: 0 };
 
-  // F5: player, dealer, player, dealer — the real deal, not R6's two-then-two. On a fixed deck this
-  // is not cosmetic: it changes which cards each side receives, and so the outcome. The two hands are
-  // built with a draw apiece rather than as literals because the interleaving *is* the rule, and a
-  // literal per hand cannot express it — the four `draw` calls have to read in dealing order.
-  const playerHand: Card[] = [draw(cursor)];
-  const dealerHand: Card[] = [draw(cursor)];
-  playerHand.push(draw(cursor));
-  dealerHand.push(draw(cursor));
-
-  // Both hands are final as far as the deal is concerned, so both become participants here — once,
-  // whichever of the two exits below is taken.
-  const player = participant(playerName, playerHand);
-  const dealer = participant(DEALER_NAME, dealerHand);
-
-  // R7: blackjack is 21 from exactly these two cards, and only here. R9: without one, play goes on.
-  //
-  // `isBlackjack` rather than `player.score === 21 && player.hand.length === 2`, which would save a
-  // scoring pass: R7 is a rule, and spelling it out inline to reuse a total would trade a named rule
-  // for an arithmetic coincidence at the one place the rule is applied.
-  const playerHasBlackjack = isBlackjack(playerHand);
-  const dealerHasBlackjack = isBlackjack(dealerHand);
-  if (playerHasBlackjack || dealerHasBlackjack) {
-    // One expression for two rules: R8 gives the dealer the win when both have blackjack, and A4
-    // gives it to whichever side holds one alone. Both reduce to "the dealer's blackjack wins".
-    // Neither side draws again, and the player is never asked.
-    const winner = dealerHasBlackjack ? DEALER_NAME : playerName;
-    return settle(winner, player, dealer);
+  // F5 + F8: a card to each player in seat order, then one to the dealer, twice — the real deal, not
+  // R6's two-then-two. F5 wrote this as four `draw` calls for two hands; with N players it has to be
+  // a loop, and the loop says the rule out loud: the deal goes round the table, not down it.
+  const playerHands: Card[][] = playerNames.map(() => []);
+  const dealerHand: Card[] = [];
+  for (let round = 0; round < CARDS_PER_HAND; round += 1) {
+    for (const hand of playerHands) {
+      hand.push(draw(cursor));
+    }
+    dealerHand.push(draw(cursor));
   }
 
-  return turn(player, dealer, cursor);
+  // Every hand is final as far as the deal is concerned, so all of them become participants here.
+  const players = playerNames.map((name, seat) => participant(name, playerHands[seat]));
+  const dealer = participant(DEALER_NAME, dealerHand);
+
+  // R7, R8, A4: the dealer's blackjack ends the round before anybody is asked anything, and everyone
+  // at the table loses to it — R8 gives the dealer the win even against a player holding one too.
+  //
+  // A player's own blackjack is *not* handled here, and that is the F8 decision worth defending. With
+  // one player it could settle the round; with several it settles only that seat, and the others still
+  // have to play. So it moved to `decideOutcome`, where it costs one line and no extra state. The
+  // consequence, stated: a player dealt 21 is still asked hit-or-stand rather than being paid out on
+  // the spot. Real blackjack never asks them (F11).
+  if (isBlackjack(dealerHand)) {
+    return settle(dealer, allLose(players));
+  }
+
+  return advance(players, 0, dealer, cursor);
 }
 
 /**
- * Resume a round with the player's decision.
+ * Resume a round with the active player's decision.
  *
  * A `switch` with no `default`: the compiler checks both members of `PlayerAction` are handled, so
  * adding double-down or split (F7) fails to compile here until this function accounts for it.
@@ -216,47 +260,86 @@ export function applyPlayerAction(playerTurn: PlayerTurn, action: PlayerAction):
 }
 
 /**
- * One more card for the player.
+ * One more card for the active player.
  *
- * R11: a bust player loses no matter what happens to the dealer. R12 and A7: the dealer therefore
- * does not play at all, and their line shows the two cards from the initial deal.
+ * R11 + F8: a bust used to end the round, because the only player busting meant there was nobody left
+ * to play. Now it ends *their* turn and the table moves on — the loss itself is not recorded here at
+ * all, it is what `decideOutcome` reads off a bust hand once the dealer has finished.
  *
  * Surviving the card means another decision, not another card — a hand of 21 is not stood
- * automatically, because whether to stop is now the player's question and not the program's.
+ * automatically, because whether to stop is the player's question and not the program's.
  */
 function hit(playerTurn: PlayerTurn): Round {
   // Copies, both of them, for the same reason: the caller still holds the turn that came in, and
   // `draw` advances a cursor in place while `push` would edit the caller's array. A function that
   // reaches back and mutates its own argument is a bad thing to have to explain.
   const cursor: DeckCursor = { ...playerTurn.cursor };
-  const playerHand = [...playerTurn.player.hand, draw(cursor)];
-  const player = participant(playerTurn.player.name, playerHand);
+  const active = playerTurn.players[playerTurn.active];
+  const hand = [...active.hand, draw(cursor)];
 
-  // `playerTurn.dealer` travels into both exits untouched rather than being rebuilt from its hand.
-  // R12 and A7 are exactly the guarantee that makes it safe: the dealer does not act while the player
-  // is still deciding, so the participant they were dealt is still the participant they have.
-  if (isBust(playerHand)) {
-    // R11: a bust player loses no matter what the dealer holds.
-    return settle(DEALER_NAME, player, playerTurn.dealer);
-  }
+  // `with` rather than assigning into a copy: it returns a new array with one element replaced, which
+  // is exactly the sentence, and it cannot accidentally edit the array the caller is still holding.
+  const players = playerTurn.players.with(playerTurn.active, participant(active.name, hand));
 
-  return turn(player, playerTurn.dealer, cursor);
+  // The seat only advances on a bust. A player who survives is asked again, with the card they earned.
+  const next = isBust(hand) ? playerTurn.active + 1 : playerTurn.active;
+  return advance(players, next, playerTurn.dealer, cursor);
 }
 
 /**
- * The player is done, so the dealer plays and the round ends here.
+ * The active player is done. The next seat plays, or the dealer does.
  *
- * R12: the player has not busted — `hit` settles that case before this is reachable.
- *
- * F3: the dealer draws to 16 and stands on 17, which is the real rule and not R13's. The difference is
- * not a detail — R13's dealer reads the player's total and draws until it beats it, so it can only
- * ever finish ahead or bust, and it can spend as many cards as that takes. This one plays its own hand
- * and stops, which is why the comparison at the end (`decideWinner`) had to be written at all.
+ * Nothing is drawn and nothing is copied — standing changes no hand and spends no card, so the players
+ * and the cursor travel on exactly as they arrived. `advance` decides which of the two happens next.
  */
 function stand(playerTurn: PlayerTurn): Round {
-  // Copies again, as in `hit`, and for the same reason.
-  const cursor: DeckCursor = { ...playerTurn.cursor };
-  const dealerHand = [...playerTurn.dealer.hand];
+  return advance(
+    playerTurn.players,
+    playerTurn.active + 1,
+    playerTurn.dealer,
+    playerTurn.cursor,
+  );
+}
+
+/**
+ * F8: whoever is next, or nobody.
+ *
+ * The one place that knows the table is played in seat order and that the dealer follows the last
+ * seat. Both ways a player's turn can end — standing, and busting — go through here, so "who is asked
+ * next" is answered once rather than twice.
+ */
+function advance(
+  players: Participant[],
+  next: number,
+  dealer: Participant,
+  cursor: DeckCursor,
+): Round {
+  if (next < players.length) {
+    return turn(players, next, dealer, cursor);
+  }
+  return dealerPlays(players, dealer, cursor);
+}
+
+/**
+ * Every player has finished, so the dealer plays and the round ends here.
+ *
+ * F3: the dealer draws to 16 and stands on 17, which is the real rule and not R13's. The difference is
+ * not a detail — R13's dealer reads the player's total and draws until it beats it, and F8 is where
+ * that rule stops being expressible at all: against four players there is no "the player" to beat. A
+ * dealer playing their own hand needs no such reference, which is why F3 had to land first.
+ *
+ * The dealer plays even when every player has already busted. Real casinos would not bother, and it
+ * changes no outcome — R11 loses a bust hand whatever the dealer ends on — so the branch that would
+ * skip it buys nothing but a branch.
+ */
+function dealerPlays(
+  players: Participant[],
+  dealerAtDeal: Participant,
+  cursorAtTurn: DeckCursor,
+): SettledRound {
+  // Copies, as in `hit`, and for the same reason.
+  const cursor: DeckCursor = { ...cursorAtTurn };
+  const dealerHand = [...dealerAtDeal.hand];
 
   // A13: the condition is tested before drawing. A do-while would deal a card to a dealer who is
   // already standing — with a hand of 17 dealt outright, that is a card they never earned.
@@ -264,58 +347,72 @@ function stand(playerTurn: PlayerTurn): Round {
     dealerHand.push(draw(cursor));
   }
 
-  // The dealer's hand stops changing here, so this is where it becomes a participant. Everything
-  // downstream — the comparison below, and the result it settles into — reads that total rather than
-  // scoring the same cards again. The player needs no such line: they stood, so the participant on the
-  // turn that came in is already final.
+  // The dealer's hand stops changing here, so this is where it becomes a participant. Every comparison
+  // below reads that total rather than scoring the same cards again. The players need no such line:
+  // each of them stopped drawing before the dealer started.
   const dealer = participant(DEALER_NAME, dealerHand);
-  return settle(decideWinner(playerTurn.player, dealer), playerTurn.player, dealer);
+  return settle(
+    dealer,
+    players.map((player) => withOutcome(player, decideOutcome(player, dealer))),
+  );
 }
 
 /**
- * F3, F4: who won, once both sides have stopped drawing.
+ * F3, F4, F8: how one player's round ended, once both they and the dealer have stopped drawing.
  *
- * The only place in the program that compares two hands. The three other ways a round ends already
- * know their winner from the rule that ended them — a blackjack, or a bust — which is why `settle`
- * still takes a winner rather than deriving one.
+ * The only place in the program that compares two hands, and it runs once per seat. The order of the
+ * clauses is the rules, so it is load-bearing rather than stylistic:
  *
- * The dealer's bust is its own branch now, and that is the part F3 changed. Under R13 a bust dealer
- * was always *also* strictly ahead of the player, so the two exits collapsed into one and DESIGN.md
- * argued the bust clause could never be the one that fired. A dealer standing on 17 can bust with the
- * player's total having played no part in it, so the case has to be written.
- *
- * Falling through to `PUSH` is F4: neither side ahead. Unreachable until this change, which is exactly
- * why the tie was deferred rather than written speculatively — it would have been dead code with no
- * way to test it.
- *
- * Both sides arrive already scored, so this reads as a comparison of two participants and computes
- * nothing. That is only true because each caller built its side when the hand became final; it is the
- * shape of the file rather than a property of this function.
+ * - R11 first, because a bust player loses even to a dealer who also busts. Putting the dealer's bust
+ *   first would hand the round to someone who was already out of it.
+ * - R7 second. A dealer holding a blackjack settled the round in `startRound`, so a player's blackjack
+ *   reaching this line beats whatever the dealer built — including a three-card 21, which a plain
+ *   comparison would call a push.
+ * - The dealer's bust next. F3 is what made this reachable: under R13 a bust dealer was always *also*
+ *   strictly ahead of the player, so the case collapsed into the comparison. A dealer standing on 17
+ *   can bust with the player's total having played no part in it.
+ * - Then the totals, and a `push` when they are level — F4, and unreachable before F3 for the same
+ *   reason. It was deferred rather than written speculatively precisely because it would have been
+ *   dead code with no way to test it.
  */
-function decideWinner(player: Participant, dealer: Participant): string {
-  // Not an optimisation of the comparison below — the case it catches would otherwise come out
-  // *backwards*. A bust dealer is over 21 and R12 caps the player at 21, so `dealer.score >
-  // player.score` is true whenever the dealer busts, and would award them the round they just lost.
+function decideOutcome(player: Participant, dealer: Participant): Outcome {
+  if (isBust(player.hand)) {
+    return "lose";
+  }
+  if (isBlackjack(player.hand)) {
+    return "win";
+  }
   if (isBust(dealer.hand)) {
-    return player.name;
+    return "win";
   }
 
-  // Past the bust check both totals are at most 21, so a plain comparison decides it.
-  if (dealer.score > player.score) {
-    return DEALER_NAME;
+  // Past both bust checks neither total is above 21, so a plain comparison decides it.
+  if (player.score > dealer.score) {
+    return "win";
   }
-  if (dealer.score < player.score) {
-    return player.name;
+  if (player.score < dealer.score) {
+    return "lose";
   }
+  return "push";
+}
 
-  return PUSH;
+/**
+ * R8, A4: everybody loses. The dealer's blackjack is the one ending that needs no comparison, because
+ * it beats every hand at the table by rule rather than by total.
+ *
+ * Written as a function so `startRound` reads as the rule it is applying, and so the `Outcome` literal
+ * is checked against `withOutcome`'s parameter rather than widening to `string` on its way in.
+ */
+function allLose(players: Participant[]): Participant[] {
+  return players.map((player) => withOutcome(player, "lose"));
 }
 
 /**
  * A8, in the one place a card is taken.
  *
- * Unreachable with the 52 cards the endpoint sends, which is the point: if it ever throws, the deck
- * source returned something unexpected, and that is precisely when silence would be harmful.
+ * Rarely reached with the 52 cards the endpoint sends, which is the point: if it throws, either the
+ * deck source returned something unexpected or the table is too big for one deck (F9), and both are
+ * cases where silence would be harmful.
  */
 function draw(cursor: DeckCursor): Card {
   if (cursor.drawn >= cursor.deck.length) {
@@ -327,41 +424,51 @@ function draw(cursor: DeckCursor): Card {
 }
 
 /**
- * A round waiting on the player.
+ * A round waiting on a player.
  *
- * Takes both sides already scored rather than building them from names and hands. That is the rule the
- * whole file now follows: a hand becomes a `Participant` at the moment it stops changing, and travels
- * as one from there. It means a hand that two states share — the dealer's, across every turn of a
- * player who keeps hitting — is scored once rather than once per state.
+ * Takes participants already scored rather than building them from names and hands. That is the rule
+ * the whole file follows: a hand becomes a `Participant` at the moment it stops changing, and travels
+ * as one from there. It means a hand that many states share — the dealer's, and every player who is
+ * not the active one — is scored once rather than once per turn of the round.
  *
- * The cursor is stored as given rather than copied again. Both callers — `startRound` and `hit` — pass
- * a local they made themselves and do not touch afterwards, so a defensive copy here would guard
- * against nothing. That is a caller-side invariant rather than something this function can enforce,
- * which is why it is written down.
+ * The cursor is stored as given rather than copied again. Every caller reaches here through `advance`,
+ * having either made the cursor itself and not touched it since, or passed one straight through
+ * without drawing, so a defensive copy here would guard against nothing. That is a caller-side
+ * invariant rather than something this function can enforce, which is why it is written down.
  */
-function turn(player: Participant, dealer: Participant, cursor: DeckCursor): PlayerTurn {
-  return { status: "player-turn", player, dealer, cursor };
+function  turn(
+  players: Participant[],
+  active: number,
+  dealer: Participant,
+  cursor: DeckCursor,
+): PlayerTurn {
+  return { status: "player-turn", players, active, dealer, cursor };
 }
 
 /**
  * A round that is over.
  *
- * The only place a `RoundResult` is built, so the four ways a round can end cannot disagree about the
- * *shape* of one — the field order, and `Round`'s settled tag.
- *
- * It used to guarantee more than that: it took two hands and scored them, so it was also the reason no
- * two endings could disagree about what a hand was worth. That guarantee did not weaken, it moved —
- * `participant()` below is now the only thing in the program that scores a hand headed for output, and
- * each caller invokes it once, when its hand is final. Building participants here meant rebuilding ones
- * the caller was already holding.
- *
- * The winner is passed in rather than decided here: each caller knows why it won, and re-deriving that
- * from the hands would be a second opinion.
+ * The only place a `RoundResult` is built, so the two ways a round can end cannot disagree about the
+ * *shape* of one — the field order, and `Round`'s settled tag. What they legitimately differ on is how
+ * the outcomes were arrived at, which is why those arrive as an argument: `startRound` knows R8 made
+ * everyone a loser, and `dealerPlays` compared each seat. Re-deriving either here would be a second
+ * opinion.
  */
-function settle(winner: string, player: Participant, dealer: Participant): Round {
-  return { status: "settled", result: { winner, dealer, player } };
+function settle(dealer: Participant, players: Participant[]): SettledRound {
+  return { status: "settled", result: { dealer, players } };
 }
 
 function participant(name: string, hand: Card[]): Participant {
   return { name, hand, score: score(hand) };
+}
+
+/**
+ * The same player, with how their round ended.
+ *
+ * The only place `outcome` is ever written, which is what keeps the optional field honest: a participant
+ * has one exactly when a round settled over it. A copy rather than an assignment, for the reason every
+ * other function here copies — the caller is still holding the participant they passed in.
+ */
+function withOutcome(player: Participant, outcome: Outcome): Participant {
+  return { ...player, outcome };
 }

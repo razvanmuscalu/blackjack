@@ -34,15 +34,26 @@ function formatHand(hand: Card[]): string {
 }
 
 /**
- * R15: one participant's line — `Dealer | 27 | S7,S10,CJ`.
+ * R15, F8: one participant's line — `Dealer | 27 | S7,S10,CJ`, or `Alice | 20 | HK,S10 | win`.
  *
  * A6: the score is stringified, never capped. A busted 27 prints as 27, which is what the spec's
  * own example does.
+ *
+ * The fourth field is F8's, and it is conditional on *data* rather than on which function the caller
+ * chose. That is the whole of what merging `PlayerResult` into `Participant` changed here: this is now
+ * the only participant formatter, printing three fields for anyone without an outcome — the dealer, and
+ * every player mid-round — and four for a settled player.
+ *
+ * The failure mode that buys, stated: a settled player whose `outcome` was never set prints a
+ * three-field line, so a bug in `game.ts` shows up as a *missing column* rather than as a wrong value or
+ * a compile error. Cheap to print, quiet to break.
  */
 function formatParticipant(participant: Participant): string {
-  return [participant.name, String(participant.score), formatHand(participant.hand)].join(
-    FIELD_SEPARATOR,
-  );
+  const fields = [participant.name, String(participant.score), formatHand(participant.hand)];
+  if (participant.outcome !== undefined) {
+    fields.push(participant.outcome);
+  }
+  return fields.join(FIELD_SEPARATOR);
 }
 
 /** F2: the question put to the player, once the table has been shown. */
@@ -81,43 +92,59 @@ function formatDealerUpcard(dealer: Participant): string {
 }
 
 /**
- * F2: what the player sees before deciding.
+ * F2, F8: what the table looks like to the player being asked.
  *
- * The dealer's line above their own, in R15's dealer-then-player order, so the live table and the
- * finished one read the same way down the screen. The player's own line goes through the same
- * `formatParticipant` the result does — the score printed is the one `game.ts` computed, not a second
- * opinion — while the dealer's goes through the formatter above, which prints only the upcard.
+ * The dealer's line above the players', in R15's dealer-then-players order, so the live table and the
+ * finished one read the same way down the screen. Every player is shown, not just the active one:
+ * their hands are public in blackjack, and a seat that vanished from the table between prompts would
+ * read as a bug. Their lines go through the same `formatParticipant` the result does — the scores
+ * printed are the ones `game.ts` computed, not a second opinion — while the dealer's goes through the
+ * formatter above, which prints only the upcard.
+ *
+ * F8 also puts a name in front of the prompt. With one player it was obvious who was being asked; with
+ * four it is the only thing on the screen that says so.
  *
  * Ends with the prompt and no newline: the answer is typed on the same line.
  */
 export function renderPlayerTurn(playerTurn: PlayerTurn): string {
-  const lines = [formatDealerUpcard(playerTurn.dealer), formatParticipant(playerTurn.player)];
-  return `${lines.join("\n")}\n${ACTION_PROMPT}`;
+  const lines = [
+    formatDealerUpcard(playerTurn.dealer),
+    ...playerTurn.players.map((player) => formatParticipant(player)),
+  ];
+
+  // `active` always indexes a real seat — `game.ts` settles the round rather than building a turn once
+  // the last player is done — so this cannot be `undefined` at runtime.
+  const active = playerTurn.players[playerTurn.active];
+  return `${lines.join("\n")}\n${active.name}, ${ACTION_PROMPT}`;
 }
 
 /**
- * R15, A10: the finished round as the text to print.
+ * R15, A10, F8: the finished round as the text to print.
  *
- * The dealer's line comes before the player's whichever of them won — R15 states the order
- * unconditionally, and A7 keeps both lines present even when the dealer never played.
+ * The dealer's line comes first whatever happened — R15 states the order unconditionally, and A7 keeps
+ * the line present even when the dealer never played — then one line per player, in seat order.
  *
- * A12: `winner` is already the literal `Dealer` when the dealer won, so nothing here decides a name.
- * F4: it is the literal `Push` when nobody did, so `Winner: Push` needs no branch either — the whole
- * of the tie's rendering is `game.ts` having chosen a string this module can print unchanged. R15
- * defines no output for a level round, so that word is invented, in the same way F2's `??` is.
+ * F8 removes R15's `Winner:` line, and that is the visible cost of the whole item. With one player a
+ * round had a winner; with four the dealer can be ahead of one seat and behind another, so a single
+ * name would have to be a list, and a list would say less than the per-player outcomes already do. The
+ * outcome field replaces it rather than joining it: printing both says the same thing twice.
+ *
+ * Those outcomes are invented output, worth stating out loud in the same way F2's `??` is. R15 defines
+ * a format for a round with one winner, and this is not that round.
+ *
+ * Every line here goes through `formatParticipant`, dealer included — it prints the outcome for whoever
+ * has one, and the dealer never does.
  *
  * Returns the trailing newline as part of the string, so the caller writes it verbatim rather than
  * adding a line ending of its own.
  */
 export function renderResult(result: RoundResult): string {
   const lines = [
-    `Winner: ${result.winner}`,
-    "",
     formatParticipant(result.dealer),
-    formatParticipant(result.player),
+    ...result.players.map((player) => formatParticipant(player)),
   ];
 
-  // A10: exactly one trailing newline. Appended rather than added as a fifth, empty line — same
-  // bytes, but this way the intent is legible.
+  // A10: exactly one trailing newline. Appended rather than added as a final, empty line — same bytes,
+  // but this way the intent is legible.
   return `${lines.join("\n")}\n`;
 }

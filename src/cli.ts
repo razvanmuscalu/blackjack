@@ -13,24 +13,33 @@ import { type PlayerAction } from "./game.ts";
 /** R2: the deck the brief names when the command line does not. */
 const DEFAULT_DECK_URL = "https://sandbox.getunleash.io/blackjack/shuffle";
 
-/** A3: the name printed for the player when the command line does not supply one. */
+/** A3: the name printed for the one player when the command line does not supply any. */
 const DEFAULT_PLAYER_NAME = "Razvan";
 
-/** R1, R2, A3: the two things the command line can say. */
+/** R1, R2, A3, F8: the two things the command line can say. */
 export type CommandLine = {
   deckUrl: string;
-  playerName: string;
+  /**
+   * F8: seats, in the order they were typed — and so the order they are dealt and play. Never empty:
+   * no names means one player, `DEFAULT_PLAYER_NAME` (A3).
+   */
+  playerNames: string[];
 };
 
 /**
- * R1, R2, A3: read the deck URL and the player's name from the program's arguments.
+ * R1, R2, A3, F8: read the deck URL and the players' names from the program's arguments.
  *
  * `argv` is the program's *own* arguments — `process.argv.slice(2)` — not the raw `process.argv`.
  * The executable and the script path belong to the caller.
  *
- * Both arguments are positional and optional: the first is the URL, the second is the name. A
- * consequence worth naming: a name cannot be given without a URL, because a lone argument is read as
+ * Positional, and all optional: the first argument is the URL, everything after it is a name. A
+ * consequence worth naming: names cannot be given without a URL, because a lone argument is read as
  * the URL. That is the honest cost of positional arguments, and the brief asks for nothing more.
+ *
+ * F8 is why the names are the *rest* of the arguments rather than the second one. A flag
+ * (`--player`, repeated) would read better and would let the names come before the URL, but it needs
+ * an argument parser — a loop over `argv` with a state variable, or a dependency — to earn that. The
+ * trailing-arguments form costs one `slice` and gets the same table on the screen.
  *
  * The URL is not validated here. `fetchDeck` already rejects one it cannot request, and DESIGN.md's
  * "one gate, not defensive checks scattered through" applies to the command line as much as to the
@@ -41,13 +50,17 @@ export function parseArgs(argv: string[]): CommandLine {
   // so `argv[0]` is typed `string` while being `undefined` at runtime — the `??` below would be a
   // branch the compiler believes is dead. `.at()` is typed `string | undefined` and tells the truth.
   const deckUrl = argv.at(0);
-  const playerName = argv.at(1);
+  const playerNames = argv.slice(1);
 
   // `??` rather than `||`: absence takes the default, but an explicitly supplied empty string is a
   // value the caller chose, and silently replacing it would hide their mistake rather than show it.
+  //
+  // The names need the length test instead, because absence there is an empty array rather than an
+  // `undefined` — and A3's default is a table of one, not a table of none. A round with no players is
+  // a thing this program can technically play, and nothing would print but the dealer's line.
   return {
     deckUrl: deckUrl ?? DEFAULT_DECK_URL,
-    playerName: playerName ?? DEFAULT_PLAYER_NAME,
+    playerNames: playerNames.length > 0 ? playerNames : [DEFAULT_PLAYER_NAME],
   };
 }
 

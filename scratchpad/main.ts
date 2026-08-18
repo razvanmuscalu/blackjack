@@ -9,7 +9,7 @@
 // line is either a call into a module that is already exercised elsewhere or a `process`
 // interaction that only a real process can prove.
 //
-//   node scratchpad/main.ts [deck-url] [player-name]
+//   node scratchpad/main.ts [deck-url] [player-name...]
 
 import { createInterface } from "node:readline/promises";
 
@@ -37,18 +37,18 @@ const ACTION_HELP = 'blackjack: answer "hit" or "stand"\n';
  * shape of this function rather than a promise made in a comment.
  */
 async function main(): Promise<void> {
-  const { deckUrl, playerName } = parseArgs(process.argv.slice(2));
+  const { deckUrl, playerNames } = parseArgs(process.argv.slice(2));
   const deck = await fetchDeck(deckUrl);
 
-  // R7, A4: a round can be over before anybody is asked anything, and then no terminal is touched
-  // at all. Hence the branch rather than a loop that would open stdin only to find it had nothing
-  // to do.
+  // R7, R8, A4: a round can be over before anybody is asked anything — a dealer blackjack settles the
+  // whole table — and then no terminal is touched at all. Hence the branch rather than a loop that would
+  // open stdin only to find it had nothing to do.
   //
   // DIFFERENCE 1: the branch reads a phase the machine reports, where `src/main.ts` reads a
   // `status` off the union `startRound` returned. The same information, one indirection earlier —
   // and it typechecks without a cast only because `advance` narrows its return to the two states a
   // round can rest in.
-  const dealt = advance(initialState(deck, playerName));
+  const dealt = advance(initialState(deck, playerNames));
   const settled = dealt.phase === "player-turn" ? await askUntilSettled(dealt) : dealt;
 
   // `process.stdout.write`, not `console.log`: `renderResult` already ends with the single trailing
@@ -57,7 +57,11 @@ async function main(): Promise<void> {
 }
 
 /**
- * F2: play the round out against whoever is at the other end of stdin.
+ * F2, F8: play the round out against whoever is at the other end of stdin.
+ *
+ * One loop for the whole table, not one per seat, and F8 changed nothing in it. Who is being asked lives
+ * in the state the machine hands back, so this file never learned that there is more than one player —
+ * the same outcome `src/main.ts` had, reached because both designs keep "whose turn" in the rules.
  *
  * Prompts go to **stderr**, not stdout. The program is still one round printing one result, so
  * stdout stays exactly that result and `blackjack | grep Winner` keeps working while the
@@ -77,9 +81,9 @@ async function askUntilSettled(playerTurn: PlayerTurnState): Promise<SettledStat
   try {
     let turn = playerTurn;
 
-    // DIFFERENCE 2: rendering goes through `toPlayerTurn`, because the machine keeps the whole
-    // round in one bag and the formatter wants two participants out of it. The price of a state
-    // that every phase can share is that no phase hands anyone exactly what they asked for.
+    // DIFFERENCE 2: rendering goes through `toPlayerTurn`, because the machine keeps the whole round in
+    // one bag and the formatter wants the dealer, the seats and the active index out of it. The price of
+    // a state every phase can share is that no phase hands anyone exactly what they asked for.
     process.stderr.write(renderPlayerTurn(toPlayerTurn(turn)));
 
     for await (const line of prompts) {

@@ -13,6 +13,7 @@ import { type Card } from "../src/card.ts";
 import { isBlackjack, isBust, score } from "../src/hand.ts";
 import {
   type DeckCursor,
+  type Outcome,
   type Participant,
   type PlayerAction,
   type PlayerTurn,
@@ -31,11 +32,11 @@ import {
 // private, and exporting them so a design proposal sitting beside the program can reach them would be
 // the proposal changing the submission.
 //
-// The cost, stated plainly because it grew: `PUSH` is user-visible output and `DEALER_STANDS_AT` is a
-// rule. If either drifts from `src/`, the two forks stop playing the same game — and, worse, print
-// differently — for no reason a reader of either file would see. One string was a rounding error; three
-// constants, two of them load-bearing, is the point at which the no-export rule has a real price. It is
-// still the right call *here*, because the fork is a proposal and not a module anyone depends on.
+// The cost, stated plainly. It is still three constants, but F8 improved their composition: `PUSH` has
+// gone — a push is an `Outcome` now, so the fork no longer duplicates a piece of *user-visible output*
+// — and `CARDS_PER_HAND` has arrived in its place. All three that remain are rules, and a rule drifting
+// from `src/` means the two forks stop playing the same game for no reason a reader of either file would
+// see. Still the right call *here*, because the fork is a proposal and not a module anyone depends on.
 
 /** A12: the dealer's name. */
 const DEALER_NAME = "Dealer";
@@ -43,12 +44,14 @@ const DEALER_NAME = "Dealer";
 /** F3: the dealer draws to 16 and stands on 17 — their own total, not the player's. */
 const DEALER_STANDS_AT = 17;
 
-/** F4: what `winner` says when the round ended level. Nobody won. */
-const PUSH = "Push";
+/** R6: everyone is dealt two cards before anybody decides anything. */
+const CARDS_PER_HAND = 2;
 
-// `PlayerAction` is imported rather than redeclared. The two forks disagree about the *shape* of a
-// round, not about the vocabulary of one — a second `"hit" | "stand"` here would be a difference
-// that means nothing, and the first thing to drift when F7 adds double-down.
+// `PlayerAction` is imported rather than redeclared, and F8 added `Outcome` to the same list — it added
+// `PlayerResult` too, until that type was merged into `Participant`. The two forks disagree about the
+// *shape* of a round, not about the vocabulary of one — a
+// second `"hit" | "stand"` here would be a difference that means nothing, and the first thing to drift
+// when F7 adds double-down.
 
 // ---------------------------------------------------------------------------------------------
 // The state
@@ -64,10 +67,10 @@ const PUSH = "Push";
 // the two participants below. A deeper guarantee on this one field would claim something its
 // neighbours do not have.
 //
-// The two sides are `Participant`s rather than a name and two `Card[]`s — the same vocabulary
-// `src/game.ts` settles into, for the same reason `PlayerAction` is imported rather than redeclared.
-// It is also what makes F8 possible without parallel arrays: "several players" is `Participant[]`,
-// where a name list beside a hand list would be two things nothing keeps in step.
+// The sides are `Participant`s rather than a name and a `Card[]` — the same vocabulary `src/game.ts`
+// settles into, for the same reason `PlayerAction` is imported rather than redeclared. That prediction
+// paid off in F8 exactly as written: "several players" is `Participant[]` and nothing else, where a name
+// list beside a hand list would have been two things nothing keeps in step.
 //
 // The trade, stated because it is the one thing this shape gives up: `score` is *derived*, so unlike a
 // bag of `Card[]`s a state can now be internally inconsistent — a hand and a total that disagree. What
@@ -77,43 +80,63 @@ const PUSH = "Push";
 // read rather than a scoring pass.
 type RoundContext = {
   readonly cursor: DeckCursor;
-  readonly player: Participant;
+  /** F8: every seat, in the order they were dealt and the order they act. */
+  readonly players: Participant[];
   readonly dealer: Participant;
 };
 
-// A union on `phase`, deliberately — NOT `{ phase: Phase; winner: string | undefined }`.
+// A union on `phase`, deliberately — NOT `{ phase: Phase; active: number | undefined }`.
 //
-// This is the answer to the obvious objection ("you've traded four `return`s for a nullable
-// field"). `winner` exists only in the state that has one, so `toResult` needs no non-null
-// assertion and no "unreachable" throw. The compiler enforces the thing the four returns
+// This is the answer to the obvious objection ("you've traded four `return`s for a nullable field").
+// Whose turn it is exists only in the state that has a turn, so nothing downstream needs a non-null
+// assertion or an "unreachable" throw to read it. The compiler enforces the thing the four returns
 // enforced structurally.
 //
 // F2 added no member here, which is the point worth making out loud: giving the player the choice
 // did not give the round a new phase. `"player-turn"` already existed as the moment between the
 // deal and the dealer; all that changed is *who* decides what happens next in it.
+//
+// F8 added no member either, and one field: `active`, on the one phase that is waiting for somebody.
+// The alternative, one context with `active` nullable throughout, would put it on `"dealing"`, where it
+// means nothing.
+//
+// The settled state carries nothing extra at all, and that is a *loss* worth reading carefully, because
+// it used to be this comment's best example. It held `winner: string`, then F8's `results:
+// PlayerResult[]` — a field that existed only in the phase that had decided something, so `toResult`
+// could read it without proving anything. Merging `PlayerResult` into `Participant` moved that datum onto
+// the seats: settling now replaces `players` with the same participants carrying an `outcome`, and the
+// phase no longer witnesses that they have one. The nullability did not go away, it moved out of the
+// union and into `Participant.outcome`, where the compiler cannot tie it to a phase.
+//
+// What that costs, concretely: a hand-built `{ phase: "settled", players: [alice, bob], ... }` whose
+// seats have no outcomes type-checks, and `render.ts` prints each of them a column short. The version
+// that could not come apart that way was two types; this is one type and a convention. The alternative
+// kept here would have been a `results: Participant[]` beside `players: Participant[]` — two fields of
+// the same type holding the same seats — which is worse than either.
 export type RoundState =
   | ({ phase: "dealing" } & RoundContext)
-  | ({ phase: "player-turn" } & RoundContext)
+  | ({ phase: "player-turn"; active: number } & RoundContext)
   | ({ phase: "dealer-turn" } & RoundContext)
-  | ({ phase: "settled"; winner: string } & RoundContext);
+  | ({ phase: "settled" } & RoundContext);
 
 /** The one state that waits on a human. */
 export type PlayerTurnState = Extract<RoundState, { phase: "player-turn" }>;
 
-/** The one state that has a winner. */
+/** The one state whose seats carry outcomes — a fact about how it was built, not about its type. */
 export type SettledState = Extract<RoundState, { phase: "settled" }>;
 
 /**
  * A round before anything has happened to it. The deck is already shuffled (R1–R3).
  *
- * Both sides start as participants holding nothing. `score([])` is 0, so an undealt side is a
- * consistent state rather than a special case the transitions have to know about.
+ * Every side starts as a participant holding nothing. `score([])` is 0, so an undealt table is a
+ * consistent state rather than a special case the transitions have to know about — and F8 did not
+ * change that: an undealt table of four is four such participants.
  */
-export function initialState(deck: Card[], playerName: string): RoundState {
+export function initialState(deck: Card[], playerNames: string[]): RoundState {
   return {
     phase: "dealing",
     cursor: { deck, drawn: 0 },
-    player: participant(playerName, []),
+    players: playerNames.map((name) => participant(name, [])),
     dealer: participant(DEALER_NAME, []),
   };
 }
@@ -152,48 +175,68 @@ export function step(state: RoundState, action?: PlayerAction): RoundState {
 }
 
 /**
- * F5 + R7 + R8 + A4: deal four, then either settle on a blackjack or hand over to the player.
+ * F5 + F8 + R7 + R8 + A4: deal the table, then either settle on the dealer's blackjack or hand over to
+ * the first seat.
  *
- * Note what the fork costs, right here: in `src/game.ts` this is now two array literals and two
- * pushes, because F5's interleaving cannot be written as one literal per hand. Here the state is
- * immutable and a draw is a value, so the same four cards are a cursor threaded through four
- * `const`s — and the alternation is simply which side each one binds to. Nothing is gained by it —
- * it is the toll paid at the door for `step` being total and every intermediate state being data.
+ * **This transition is where F8 cost the fork more than it cost `src/`, and it is the honest headline of
+ * doing the item twice.** The four cards used to be a cursor threaded through four `const`s, which was
+ * the fork at its best: immutable, every draw a value, the alternation visible in which side each one
+ * bound to. Two hands is the largest table that shape fits. `2 * (n + 1)` draws need a loop, an
+ * immutable cursor cannot be advanced by a loop without reassignment, and so this function now keeps a
+ * `let cursor` and pushes into arrays — local mutation, inside the one transition that used to be held
+ * up as proof the machine did not need any.
+ *
+ * `src/game.ts` paid nothing for the same change. Its cursor is mutable *by design* — `draw` advances
+ * it in place — so its deal went from four `draw` calls to a loop of `draw` calls and stopped there.
+ * The fork's advantage here was real at two hands and is gone at four.
+ *
+ * The version that would have kept it: `"dealing"` as a self-transition, one card per `step`, with a
+ * counter saying how many have gone out — the shape `"dealer-turn"` already has. That keeps every draw a
+ * value, needs no `let`, and would finally let the tracer *show* F5's alternation instead of skipping
+ * over it. Declined here as a larger change to what this fork is than F8 asked for, but it is the answer
+ * if the deal is ever the thing under discussion. (The `withCard` comment at the bottom of this file
+ * predicted this, from the other direction.)
  */
 function stepDealing(state: RoundState): RoundState {
-  // F5: player, dealer, player, dealer — the real deal, not R6's two-then-two. On a fixed deck this
-  // is not cosmetic: it changes which cards each side receives, and so the outcome. The four `const`s
-  // are written in dealing order, so the order they are read in is the rule.
-  const [playerFirst, afterPlayerFirst] = drawFrom(state.cursor);
-  const [dealerFirst, afterDealerFirst] = drawFrom(afterPlayerFirst);
-  const [playerSecond, afterPlayerSecond] = drawFrom(afterDealerFirst);
-  const [dealerSecond, cursor] = drawFrom(afterPlayerSecond);
+  // F5 + F8: a card to each seat in order, then one to the dealer, twice — the real deal, not R6's
+  // two-then-two. On a fixed deck this is not cosmetic: it changes which cards each side receives, and
+  // so the outcome. The loop nesting *is* the rule — the deal goes round the table, not down it.
+  let cursor = state.cursor;
+  const hands: Card[][] = state.players.map(() => []);
+  const dealerHand: Card[] = [];
+  for (let round = 0; round < CARDS_PER_HAND; round += 1) {
+    for (const hand of hands) {
+      const [card, next] = drawFrom(cursor);
+      hand.push(card);
+      cursor = next;
+    }
+    const [card, next] = drawFrom(cursor);
+    dealerHand.push(card);
+    cursor = next;
+  }
 
-  // Each side is scored once here, from the two cards it was dealt. The name comes off the participant
-  // that was already in the state — `initialState` put it there, holding nothing.
+  // Each side is scored once here, from the two cards it was dealt. The names come off the participants
+  // that were already in the state — `initialState` put them there, holding nothing.
   const dealt = {
     ...state,
     cursor,
-    player: participant(state.player.name, [playerFirst, playerSecond]),
-    dealer: participant(DEALER_NAME, [dealerFirst, dealerSecond]),
+    players: state.players.map((player, seat) => participant(player.name, hands[seat])),
+    dealer: participant(DEALER_NAME, dealerHand),
   };
 
-  // R7: blackjack is 21 from exactly these two cards, and only here. R9: without one, play goes on.
-  const playerHasBlackjack = isBlackjack(dealt.player.hand);
-  const dealerHasBlackjack = isBlackjack(dealt.dealer.hand);
-  if (playerHasBlackjack || dealerHasBlackjack) {
-    // One expression for two rules: R8 gives the dealer the win when both have blackjack, and A4
-    // gives it to whichever side holds one alone. Both reduce to "the dealer's blackjack wins".
-    // Neither side draws again, and the player is never asked — a round can be over before the
-    // machine ever waits, which is the branch `main.ts` checks before it opens stdin.
-    return {
-      ...dealt,
-      phase: "settled",
-      winner: dealerHasBlackjack ? DEALER_NAME : dealt.player.name,
-    };
+  // R7, R8, A4: the dealer's blackjack ends the round before anybody is asked anything, and every seat
+  // loses to it — R8 gives the dealer the win even against a player holding one too. A round can be over
+  // before the machine ever waits, which is the branch `main.ts` checks before it opens stdin.
+  //
+  // A player's own blackjack is not settled here, and that is F8's decision rather than the fork's: with
+  // one player it could end the round, with four it ends one seat and the others still have to play. So
+  // it moved to `decideOutcome`, where it costs one clause and no new phase. The consequence — a player
+  // dealt 21 is still asked — is F11.
+  if (isBlackjack(dealt.dealer.hand)) {
+    return { ...dealt, phase: "settled", players: allLose(dealt.players) };
   }
 
-  return { ...dealt, phase: "player-turn" };
+  return { ...dealt, phase: "player-turn", active: 0 };
 }
 
 /**
@@ -211,21 +254,47 @@ function stepPlayerTurn(state: PlayerTurnState, action?: PlayerAction): RoundSta
     return state;
   }
   if (action === "stand") {
-    return { ...state, phase: "dealer-turn" };
+    return handOver(state, state.players, state.cursor, state.active + 1);
   }
 
   const [card, cursor] = drawFrom(state.cursor);
-  const player = withCard(state.player, card);
-  if (isBust(player.hand)) {
-    // R11 + R12 + A7: the dealer never gets a turn, and `state.dealer` is spread through untouched —
-    // the participant they were dealt is still the participant they have.
-    return { ...state, phase: "settled", winner: DEALER_NAME, cursor, player };
+  const players = state.players.with(state.active, withCard(state.players[state.active], card));
+
+  // R11 + F8: a bust used to be a `"settled"` state, because the only player busting left nobody to
+  // play. Now it is a seat ending, so it goes through `handOver` like a stand does, and the loss is not
+  // recorded anywhere — it is what `decideOutcome` reads off a bust hand once the dealer has finished.
+  if (isBust(players[state.active].hand)) {
+    return handOver(state, players, cursor, state.active + 1);
   }
 
   // Surviving the card means another decision, not another card — and 21 is not stood
   // automatically. Whether to stop is the player's question now, and a machine that answered it
   // for them would have quietly reinvented R10.
-  return { ...state, phase: "player-turn", cursor, player };
+  return { ...state, phase: "player-turn", cursor, players };
+}
+
+/**
+ * F8: the round moves on — to the next seat, or to the dealer.
+ *
+ * The one place that knows the table is played in seat order and that the dealer follows the last seat.
+ * Both ways a seat ends, standing and busting, come through here.
+ *
+ * `src/game.ts` has this function and calls it `advance`. The name is taken here by the *driver* — the
+ * thing that runs the machine to the next point a human is needed — so the two designs have the same
+ * concept under two names, which is worth knowing when reading them side by side. It also says something
+ * about the shapes: in `src/` "who is next" is the only kind of advancing there is, while here it is one
+ * transition among four and the driver is the thing that advances.
+ */
+function handOver(
+  state: PlayerTurnState,
+  players: Participant[],
+  cursor: DeckCursor,
+  next: number,
+): RoundState {
+  if (next < players.length) {
+    return { ...state, phase: "player-turn", active: next, players, cursor };
+  }
+  return { ...state, phase: "dealer-turn", players, cursor };
 }
 
 /**
@@ -251,40 +320,68 @@ function stepDealerTurn(state: RoundState): RoundState {
     return { ...state, phase: "dealer-turn", cursor, dealer: withCard(state.dealer, card) };
   }
 
-  return { ...state, phase: "settled", winner: decideWinner(state.player, state.dealer) };
+  // F8: one comparison per seat, against the hand the dealer has just finished. The dealer plays even
+  // when every seat has busted — R11 loses a bust hand whatever the dealer ends on, so the branch that
+  // would skip this phase buys nothing but a branch, and it would cost the tracer the dealer's cards.
+  return {
+    ...state,
+    phase: "settled",
+    players: state.players.map((player) =>
+      withOutcome(player, decideOutcome(player, state.dealer)),
+    ),
+  };
 }
 
 /**
- * F3, F4: who won, once both sides have stopped drawing.
+ * F3, F4, F8: how one seat's round ended, once it and the dealer have both stopped drawing.
  *
- * The dealer's bust is its own branch now. Under R13 a bust dealer was always *also* strictly ahead of
- * the player, so the two exits collapsed into one and the comment above used to say the bust case could
- * never be the one that fired. A dealer standing on 17 can bust with the player's total having played
- * no part in it. Falling through to `PUSH` is F4: neither side ahead, unreachable until F3.
+ * **Still identical to `src/game.ts`'s, line for line, and F8 is what makes that worth saying.** The
+ * observation survived the item that changed both files most: settling was never what the two shapes
+ * disagreed about, so widening the table changed how many times this runs and nothing about what it is.
+ * A function that sees one seat and one dealer cannot tell which design it is in — which is the sharpest
+ * available statement of where the fork's difference actually lives.
  *
- * Identical to `src/game.ts`'s, line for line, and that is the interesting part rather than an
- * accident. Once both designs carry their two sides as `Participant`s, deciding a round is the same
- * three comparisons over the same two values — because the rules of settling were never what the two
- * shapes disagreed about. What differs is how many of the round's moments exist as data on the way
- * here, and this function sees none of that.
+ * The clause order is the rules, so it is load-bearing rather than stylistic:
  *
- * The bust check is not an optimisation of the comparisons below: a bust dealer is over 21 and R12 caps
- * the player at 21, so `dealer.score > player.score` is true exactly when the dealer has lost, and
- * would award them the round.
+ * - R11 first, because a bust player loses even to a dealer who also busts. It is also not an
+ *   optimisation of the comparisons below: a bust hand is over 21, so `player.score > dealer.score`
+ *   would be true and would award them a round they were already out of.
+ * - R7 second. A dealer holding a blackjack settled the round back in `stepDealing`, so a player's
+ *   blackjack reaching this line beats whatever the dealer built — including a three-card 21, which a
+ *   plain comparison would call a push.
+ * - The dealer's bust next. F3 is what made this reachable: under R13 a bust dealer was always *also*
+ *   strictly ahead of the player, so the case collapsed into the comparison.
+ * - Then the totals, and a push when they are level — F4, unreachable before F3 for the same reason.
  */
-function decideWinner(player: Participant, dealer: Participant): string {
+function decideOutcome(player: Participant, dealer: Participant): Outcome {
+  if (isBust(player.hand)) {
+    return "lose";
+  }
+  if (isBlackjack(player.hand)) {
+    return "win";
+  }
   if (isBust(dealer.hand)) {
-    return player.name;
+    return "win";
   }
 
-  if (dealer.score > player.score) {
-    return DEALER_NAME;
+  if (player.score > dealer.score) {
+    return "win";
   }
-  if (dealer.score < player.score) {
-    return player.name;
+  if (player.score < dealer.score) {
+    return "lose";
   }
+  return "push";
+}
 
-  return PUSH;
+/**
+ * R8, A4: everybody loses. The dealer's blackjack is the one ending that needs no comparison, because it
+ * beats every hand at the table by rule rather than by total.
+ *
+ * Mirrors `src/game.ts`'s helper of the same name, and exists for the same second reason: the `Outcome`
+ * literal is checked against `withOutcome`'s parameter rather than widening to `string` on its way in.
+ */
+function allLose(players: Participant[]): Participant[] {
+  return players.map((player) => withOutcome(player, "lose"));
 }
 
 /**
@@ -324,10 +421,17 @@ export function advance(state: RoundState): PlayerTurnState | SettledState {
 /**
  * The finished round, as `src/render.ts` wants it.
  *
- * No non-null assertion needed: only the `"settled"` member of the union has a `winner`.
+ * Two fields off the context, and nothing else: once `Participant` carries the outcome, a settled state
+ * *is* a `RoundResult` plus a phase tag and a spent cursor.
+ *
+ * Still no non-null assertion — but for a weaker reason than before. It used to be that only the
+ * `"settled"` member had the outcomes, so the phase proved they were there. Now the outcomes are optional
+ * fields on the seats, so what this function relies on is that `stepDealerTurn` and `stepDealing` are the
+ * only two things that build a `"settled"` state and both put an outcome on every seat. A convention,
+ * checked by nobody.
  */
 export function toResult(state: SettledState): RoundResult {
-  return { winner: state.winner, dealer: state.dealer, player: state.player };
+  return { dealer: state.dealer, players: state.players };
 }
 
 /**
@@ -344,14 +448,16 @@ export function toResult(state: SettledState): RoundResult {
  * object this state is holding would break it — a shallow copy is the boundary between an immutable
  * round and a type designed to be mutated.
  *
- * That said, this function is only needed because `renderPlayerTurn` takes a whole `PlayerTurn`
- * when it reads two `Participant`s. The README records the one-line widening that would remove it,
- * and why the submission does not make it.
+ * That said, this function is only needed because `renderPlayerTurn` takes a whole `PlayerTurn` when it
+ * reads a dealer, a list of players and an index. F8 weakened the fix the README proposes for that: what
+ * was a widening to two arguments would now be three, which is a worse signature than the object it was
+ * meant to replace. The coupling is more defensible than it was, by accident.
  */
 export function toPlayerTurn(state: PlayerTurnState): PlayerTurn {
   return {
     status: "player-turn",
-    player: state.player,
+    players: state.players,
+    active: state.active,
     dealer: state.dealer,
     cursor: { ...state.cursor },
   };
@@ -377,14 +483,35 @@ function participant(name: string, hand: Card[]): Participant {
  * a way it is not in `src/game.ts`, where only `hit` ever grows a hand and the function it sits in
  * names whose it is.
  *
- * A thin reason for a helper, and it is a fair thing to be challenged on. F5 has now landed, as a
- * reorder of the four draws, and it did *not* strengthen this: the deal is still one transition that
- * builds both sides at once, so the append sites are still two. What would strengthen it is dealing
- * card by card — a `"dealing"` self-transition, one card per step, so the tracer records the
- * alternation the way it already records the dealer's draws. That is the version not written here.
+ * A thin reason for a helper, and it is a fair thing to be challenged on. F5 landed as a reorder of the
+ * four draws and did *not* strengthen it: the deal was still one transition building both sides at once,
+ * so the append sites stayed at two.
+ *
+ * F8 strengthened it from an unexpected direction. The player's side is now reached by index —
+ * `withCard(state.players[state.active], card)` — so the mismatch this guards against has grown a third
+ * way to happen: not just the wrong *side*, but the right side at the wrong *seat*. Passing a name and a
+ * hand separately would let `participant(state.players[0].name, [...state.players[1].hand, card])`
+ * compile, and with four seats that is no longer a contrived mistake.
+ *
+ * The version that would make this the only way a hand ever grows is still the same one: dealing card by
+ * card, as a `"dealing"` self-transition, so the deal appends through here too and the tracer records
+ * F5's alternation the way it already records the dealer's draws. F8 made the case for it stronger — see
+ * `stepDealing`, which now keeps a `let` — and it is still not written here.
  */
 function withCard(side: Participant, card: Card): Participant {
   return participant(side.name, [...side.hand, card]);
+}
+
+/**
+ * The same seat, with how its round ended. Mirrors `src/game.ts`'s helper of the same name.
+ *
+ * The only place `outcome` is written in this file, which is the whole of what keeps the optional field
+ * honest here: a participant has one exactly when a transition into `"settled"` put it there. Note what
+ * it does *not* do — go through `participant`, and so re-score the hand. The hand is not changing, and
+ * re-scoring it would make settling look like dealing.
+ */
+function withOutcome(player: Participant, outcome: Outcome): Participant {
+  return { ...player, outcome };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -392,7 +519,8 @@ function withCard(side: Participant, card: Card): Participant {
 // ---------------------------------------------------------------------------------------------
 
 /**
- * Every state a round passed through, given the decisions the player made.
+ * Every state a round passed through, given the decisions the players made — in seat order, as `step`
+ * consumed them.
  *
  * Free once `step` exists, and it lives here rather than in a module of its own because ten lines
  * over the machine are not a layer — it would earn a file the day something (a `--verbose`
@@ -406,8 +534,8 @@ function withCard(side: Participant, card: Card): Participant {
  * Uses `step` directly rather than `advance`, because the autonomous transitions `advance` exists
  * to skip past are exactly the ones worth recording.
  */
-export function states(deck: Card[], playerName: string, actions: PlayerAction[]): RoundState[] {
-  let current: RoundState = initialState(deck, playerName);
+export function states(deck: Card[], playerNames: string[], actions: PlayerAction[]): RoundState[] {
+  let current: RoundState = initialState(deck, playerNames);
   const trace: RoundState[] = [current];
 
   const runToDecision = (): void => {
