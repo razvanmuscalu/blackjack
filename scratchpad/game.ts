@@ -152,20 +152,22 @@ export function step(state: RoundState, action?: PlayerAction): RoundState {
 }
 
 /**
- * R6 + R7 + R8 + A4: deal four, then either settle on a blackjack or hand over to the player.
+ * F5 + R7 + R8 + A4: deal four, then either settle on a blackjack or hand over to the player.
  *
- * Note what the fork costs, right here: in `src/game.ts` this is one array literal per hand, four
- * evaluated expressions drawing from a closure. Here the state is immutable and a draw is a value,
- * so the same four cards are a cursor threaded through four `const`s. Nothing is gained by it — it
- * is the toll paid at the door for `step` being total and every intermediate state being data.
+ * Note what the fork costs, right here: in `src/game.ts` this is now two array literals and two
+ * pushes, because F5's interleaving cannot be written as one literal per hand. Here the state is
+ * immutable and a draw is a value, so the same four cards are a cursor threaded through four
+ * `const`s — and the alternation is simply which side each one binds to. Nothing is gained by it —
+ * it is the toll paid at the door for `step` being total and every intermediate state being data.
  */
 function stepDealing(state: RoundState): RoundState {
-  // R6: two to the player, then two to the dealer. Not alternating — on a fixed deck that changes
-  // which cards each side receives, and so the outcome. F5 in the backlog records the real rule.
+  // F5: player, dealer, player, dealer — the real deal, not R6's two-then-two. On a fixed deck this
+  // is not cosmetic: it changes which cards each side receives, and so the outcome. The four `const`s
+  // are written in dealing order, so the order they are read in is the rule.
   const [playerFirst, afterPlayerFirst] = drawFrom(state.cursor);
-  const [playerSecond, afterPlayerSecond] = drawFrom(afterPlayerFirst);
-  const [dealerFirst, afterDealerFirst] = drawFrom(afterPlayerSecond);
-  const [dealerSecond, cursor] = drawFrom(afterDealerFirst);
+  const [dealerFirst, afterDealerFirst] = drawFrom(afterPlayerFirst);
+  const [playerSecond, afterPlayerSecond] = drawFrom(afterDealerFirst);
+  const [dealerSecond, cursor] = drawFrom(afterPlayerSecond);
 
   // Each side is scored once here, from the two cards it was dealt. The name comes off the participant
   // that was already in the state — `initialState` put it there, holding nothing.
@@ -375,8 +377,11 @@ function participant(name: string, hand: Card[]): Participant {
  * a way it is not in `src/game.ts`, where only `hit` ever grows a hand and the function it sits in
  * names whose it is.
  *
- * A thin reason for a helper, and it is a fair thing to be challenged on. F5 would strengthen it —
- * dealing card by card so the tracer shows the alternation turns two append sites into six.
+ * A thin reason for a helper, and it is a fair thing to be challenged on. F5 has now landed, as a
+ * reorder of the four draws, and it did *not* strengthen this: the deal is still one transition that
+ * builds both sides at once, so the append sites are still two. What would strengthen it is dealing
+ * card by card — a `"dealing"` self-transition, one card per step, so the tracer records the
+ * alternation the way it already records the dealer's draws. That is the version not written here.
  */
 function withCard(side: Participant, card: Card): Participant {
   return participant(side.name, [...side.hand, card]);

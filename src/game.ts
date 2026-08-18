@@ -168,11 +168,14 @@ export class DeckExhaustedError extends Error {
 export function startRound(deck: Card[], playerName: string): Round {
   const cursor: DeckCursor = { deck, drawn: 0 };
 
-  // R6: two to the player, then two to the dealer. Not alternating — on a fixed deck that changes
-  // which cards each side receives, and so the outcome. F5 in the backlog records the real rule.
-  // Array literals evaluate left to right, so the four draws happen in written order.
-  const playerHand: Card[] = [draw(cursor), draw(cursor)];
-  const dealerHand: Card[] = [draw(cursor), draw(cursor)];
+  // F5: player, dealer, player, dealer — the real deal, not R6's two-then-two. On a fixed deck this
+  // is not cosmetic: it changes which cards each side receives, and so the outcome. The two hands are
+  // built with a draw apiece rather than as literals because the interleaving *is* the rule, and a
+  // literal per hand cannot express it — the four `draw` calls have to read in dealing order.
+  const playerHand: Card[] = [draw(cursor)];
+  const dealerHand: Card[] = [draw(cursor)];
+  playerHand.push(draw(cursor));
+  dealerHand.push(draw(cursor));
 
   // Both hands are final as far as the deal is concerned, so both become participants here — once,
   // whichever of the two exits below is taken.

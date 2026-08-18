@@ -29,9 +29,10 @@ the machine to the next point where a human is needed, or to the end.
 - **The spec-ordered read is gone.** `src/game.ts` can be laid beside `SPEC.md` line for line; here
   the deal, the player's decision and the dealer's rule live in three functions joined by a phase
   tag, and you reconstruct the order in your head.
-- **The deal gets worse to read.** What is one array literal of four evaluated expressions in `src/`
-  is an immutable cursor threaded through four `const`s in `stepDealing`, because `step` cannot close
-  over a `draw()` the way a single `playRound` function can.
+- **The deal gets worse to read.** What is two array literals and two pushes in `src/` — the shape F5's
+  alternating deal forces on it — is an immutable cursor threaded through four `const`s in
+  `stepDealing`, because `step` cannot close over a `draw()` the way a single `playRound` function can.
+  The gap narrowed slightly with F5: `src/` no longer gets to write the deal as one expression either.
 - **The termination argument leaves the code that terminates.** The dealer's `while` loop becomes a
   self-transition, so there is no loop to read — only a driver that trusts `step` to make progress.
 - **F2 added a fixed point.** A `"player-turn"` stepped without an action returns itself, so "made no
