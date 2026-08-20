@@ -22,79 +22,41 @@ import {
   type Participant,
   type PlayerAction,
   type RoundResult,
+  DeckCursor,
   DeckExhaustedError,
 } from "../src/game.ts";
 
-// The cursor used to be borrowed from `src/game.ts`, with its reason discarded: it existed there
-// *because* `draw` advances it in place, nothing here mutated one, and the record still fitted
-// exactly. The note said that was the point — "how far into the deck we are" is a concept both
+// The cursor is imported from `src/game.ts`, and the trip it took to get back here is worth the
+// paragraph, because it is the one thing on this branch that argued in both directions.
+//
+// It began as a shared *record*. It existed in `src/` because `draw` advanced it in place —
+// JavaScript gives a callee no way to advance a caller's number, so a position in the deck had to
+// become an object there. This fork never mutated one, so it took the shape and left the reason
+// behind, and the note here said that was the point: "how far into the deck we are" is a concept both
 // designs have, and only one of them needed an object to express it.
 //
-// That borrow ended the moment the concept stopped being a record. `src/` made its cursor a class to
-// put the *"never shared"* rule inside the type, and a class is a shape **plus a policy**: its `draw`
-// advances the receiver and hands back a card, while the one below advances nothing and hands back a
-// cursor. A shape can be shared by two designs that use it differently. A policy they disagree about
-// cannot be, and there is no version of this type that serves both — one offering `draw()` and
-// `next()` together would be a class with no invariant at all, which is the whole of what a class is
-// for.
+// Making it a class broke that. A record is a shape; **a class is a shape plus a policy**, and the two
+// designs disagreed about the policy: `src/`'s `draw` advanced the receiver and returned a card, this
+// fork's returned a card *and a new cursor*. Two designs can share a shape they use differently; they
+// cannot share a policy they disagree about. So it split in two, and encapsulation bought locality by
+// spending reuse.
 //
-// So the fork now declares its own, and the ledger is the finding: encapsulation bought locality and
-// spent reuse. What survived the split is `DeckExhaustedError`, still imported above — running out of
-// cards is the same failure under either design, because an error carries no policy to disagree with.
-
-/**
- * A position in the deck. Immutable: drawing returns the card and a *new* cursor, and the one drawn
- * from stays valid at its old position.
- *
- * The asymmetry with `MutableDeckCursor` is deliberate and is the more interesting half of doing this
- * twice. That one hides both fields behind `#`; this one leaves them public and `readonly`. **Privacy
- * is a response to mutation.** There is no invariant here for a caller to break — no position to
- * advance underneath somebody, nothing to copy before use — so hiding the fields would be protecting
- * a value that cannot be damaged. It is the same reason a Scala case class exposes what it holds.
- *
- * The honest footnote: this used to have a second justification, that `toPlayerTurn` legitimately read
- * both fields. That function is gone, and with it the last external reader — so "hide them anyway, no
- * caller needs them" is now available and is a fair position. Left public because the principle is the
- * point rather than the surface area: the difference between these two classes should be the policy
- * that forced them apart, and privacy is downstream of that policy rather than a second choice.
- *
- * Which is the result worth carrying out of the experiment: the fork that never needed the mutation
- * is the one the class helps *more*. `src/`'s class names its rule and still cannot enforce it —
- * private fields do not stop two callers sharing one cursor. Here the rule does not exist to enforce.
- * A class earns its keep by what it forbids, and immutability forbids more than privacy does.
- *
- * `readonly` is a compile-time promise and nothing more: it stops the fields being reassigned, not
- * `deck.push(card)`. That is the same discipline already governing the `hand` arrays inside the
- * participants below, and claiming a deeper guarantee on this one field would be claiming something
- * its neighbours do not have.
- */
-class ImmutableDeckCursor {
-  readonly deck: Card[];
-  readonly drawn: number;
-
-  // Two assignments rather than parameter properties: `erasableSyntaxOnly` is on in `tsconfig.json`,
-  // because Node strips types rather than compiling them, and a parameter property is syntax that has
-  // to be transformed. Both forks pay this, so it is a fact about the runtime rather than the design.
-  constructor(deck: Card[], drawn = 0) {
-    this.deck = deck;
-    this.drawn = drawn;
-  }
-
-  /**
-   * A8, in the one place a card is taken. Returns the card and the advanced cursor.
-   *
-   * This is `drawFrom` from before the split, moved onto the thing it was already the only operation
-   * on — which is all becoming a class amounted to here. The tuple is what makes the round immutable:
-   * a caller cannot take a card without also being handed the position that taking it produced, and
-   * cannot forget to keep it.
-   */
-  draw(): [Card, ImmutableDeckCursor] {
-    if (this.drawn >= this.deck.length) {
-      throw new DeckExhaustedError(this.deck.length);
-    }
-    return [this.deck[this.drawn], new ImmutableDeckCursor(this.deck, this.drawn + 1)];
-  }
-}
+// Then the split argued back. `src/`'s mutable class needed a `copy()` method whose only job was to let
+// callers hand-maintain the "never shared" rule — `copy()` and `draw()` had to appear together at every
+// site, which is a convention wearing a method signature rather than an invariant the class holds.
+// Fusing the copy into the draw is what retires it, and that fusion is exactly the immutable `draw`
+// this fork already had. `src/` adopted it, the policies stopped differing, and the class merged back.
+//
+// The lesson is not "classes force splits". It is that a class makes a policy explicit enough to be
+// argued about, and this policy lost the argument. What came back is better than what left: a class
+// that enforces its invariant, where the record documented one in a comment.
+//
+// Two footnotes worth keeping. `DeckExhaustedError` never split — running out of cards is the same
+// failure under either design, and an error carries no policy to disagree about. And immutability was
+// a *hard* requirement here against a soft preference there: `states()` below collects every
+// intermediate state, and one shared mutable cursor would make every state in the trace report the
+// final position. The copy discipline scales with how much of the round you expose as data, which is
+// this fork's whole thesis showing up in one field.
 
 // The three constants below are redeclared rather than imported. `src/game.ts` keeps its copies
 // private, and exporting them so a design proposal sitting beside the program can reach them would be
@@ -146,7 +108,7 @@ const CARDS_PER_HAND = 2;
 // not something the type enforces, and it is the price of the guard on `stepDealerTurn` being a field
 // read rather than a scoring pass.
 type RoundContext = {
-  readonly cursor: ImmutableDeckCursor;
+  readonly cursor: DeckCursor;
   /** F8: every seat, in the order they were dealt and the order they act. */
   readonly players: Participant[];
   readonly dealer: Participant;
@@ -202,7 +164,7 @@ export type SettledState = Extract<RoundState, { phase: "settled" }>;
 export function initialState(deck: Card[], playerNames: string[]): RoundState {
   return {
     phase: "dealing",
-    cursor: new ImmutableDeckCursor(deck),
+    cursor: new DeckCursor(deck),
     players: playerNames.map((name) => participant(name, [])),
     dealer: participant(DEALER_NAME, []),
   };
@@ -355,7 +317,7 @@ function stepPlayerTurn(state: PlayerTurnState, action?: PlayerAction): RoundSta
 function handOver(
   state: PlayerTurnState,
   players: Participant[],
-  cursor: ImmutableDeckCursor,
+  cursor: DeckCursor,
   next: number,
 ): RoundState {
   if (next < players.length) {

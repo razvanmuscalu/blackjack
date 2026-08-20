@@ -46,9 +46,15 @@ datum that phase has, which after F8 is one field in one place: `player-turn` kn
   keeps a `let cursor` and pushes into arrays — local mutation, in the one transition this design used to
   hold up as proof it needed none.
 
-  `src/` paid nothing for the same change: its cursor is mutable *by design*, so its deal went from four
-  `draw` calls to a loop of `draw` calls and stopped there. The fork's advantage here was real at two
-  hands and is gone at four.
+  `src/` paid nothing for the same change *at the time*: its cursor was mutable by design, so its deal
+  went from four `draw` calls to a loop of `draw` calls and stopped there. The fork's advantage here was
+  real at two hands and gone at four.
+
+  That line no longer holds, and the correction is worth more than the original claim. Once the cursor
+  became immutable in both designs, `startRound` grew the same `let` and the same destructure-push-
+  reassign that `stepDealing` has. So the deal was never a cost of the state machine — it was a cost of
+  **immutability**, which `src/` had simply declined to pay by mutating. One of the three items on this
+  list turns out to have been measuring the wrong thing.
 
   The version that would have kept it: `"dealing"` as a self-transition, one card per `step`, with a
   counter for how many have gone out — the shape `"dealer-turn"` already has. No `let`, every draw still
@@ -117,7 +123,7 @@ nothing else. Everything that is not the round is imported from `src/` unchanged
 | `deck-source.ts` | `fetchDeck` |
 | `render.ts` | `renderResult`, `renderPlayerTurn` |
 | `card.ts`, `hand.ts` | `Card`, `score`, `isBust`, `isBlackjack` |
-| `game.ts` | `Participant`, `Outcome`, `RoundResult`, `PlayerAction`, `DeckExhaustedError` |
+| `game.ts` | `Participant`, `Outcome`, `RoundResult`, `PlayerAction`, `DeckExhaustedError`, `DeckCursor` |
 
 What is duplicated rather than imported is three private constants — `DEALER_NAME`, `DEALER_STANDS_AT`
 and `CARDS_PER_HAND` — because `src/game.ts` keeps them private, and exporting them to suit a proposal
@@ -126,41 +132,50 @@ it (a push is an `Outcome` now, so no piece of *user-visible output* is duplicat
 `CARDS_PER_HAND` took its place. All three that remain are rules, and a rule drifting means the two
 forks stop playing the same game.
 
-The cursor was the interesting borrow, and it is now the interesting **split** — the one item where
-the two designs stopped being able to share a name.
+The cursor is the interesting borrow, and it stayed one — but it left and came back first, and the
+round trip is the most useful thing on this branch.
 
-It was borrowed with its reason discarded. It exists in `src/` *because* drawing advances it in
-place — JavaScript gives a callee no way to advance a caller's number, so a position in the deck had
-to become an object there. This fork never mutated one, so it took the shape and left the reason
-behind, and that it still fitted was the point: "how far into the deck we are" is a concept both
-designs have, and only one of them needed an object to express it.
+It was borrowed with its reason discarded. It exists in `src/` because drawing advanced it in place —
+JavaScript gives a callee no way to advance a caller's number, so a position in the deck had to become
+an object there. This fork never mutated one, so it took the shape and left the reason behind, and that
+it still fitted was the point.
 
-Then `src/` made it a class, to put its *"mutable, and never shared"* rule inside the type instead of
-in a comment every caller has to obey. **A record is a shape; a class is a shape plus a policy.** Two
-designs can share a shape they use differently. They cannot share a policy they disagree about:
-`MutableDeckCursor.draw()` advances the receiver and returns a card, while this fork's
-`ImmutableDeckCursor.draw()` advances nothing and returns a card *and a new cursor*. There is no
-version serving both — one offering `draw()` and `next()` together would be a class with no
-invariant, which is the whole of what a class is for. So the fork declares its own, and encapsulation
-bought locality by spending reuse.
+**Making it a class broke the sharing.** A record is a shape; a class is a shape **plus a policy**. The
+two designs disagreed about the policy — `src/`'s `draw` advanced the receiver and returned a card, this
+fork's returned a card *and a new cursor* — and there is no version serving both, since a class offering
+`draw()` and `next()` together has no invariant, which is the whole of what a class is for. So it split
+in two. Encapsulation bought locality by spending reuse.
 
-Two things worth reading off the split rather than arguing in the abstract:
+**Then the split argued back.** `src/`'s mutable class needed a `copy()` method whose only job was to
+let callers hand-maintain the "never shared" rule. That is not encapsulation — `copy()` and `draw()` had
+to appear together at every site, and a rule that can be forgotten is a convention wearing a method
+signature. Fusing the copy into the draw retires it, and that fusion *is* immutability. The allocation
+is the same either way; only one of the two can be forgotten. `src/` adopted the immutable `draw` this
+fork already had, the policies stopped differing, and the class merged back.
 
-- **The asymmetry in privacy.** `src/`'s cursor hides both fields behind `#`; this one leaves them
-  `readonly` and public. Privacy is a response to mutation — there is nothing here for a caller to
-  break, so hiding the fields would protect against nothing. And the fork that never needed the
-  mutation is the one the class helps *more*: `src/` names its rule and still cannot enforce it,
-  because private fields do not stop two callers sharing one cursor. Here the rule does not exist.
-  A class earns its keep by what it forbids, and immutability forbids more than privacy does.
-- **`DeckExhaustedError` survived**, and is still imported. Running out of cards is the same failure
-  under either design. An error carries no policy to disagree about, so nothing forced it apart.
+The lesson is not "classes force splits". It is that **a class makes a policy explicit enough to be
+argued about**, and this policy lost the argument. What came back is better than what left: a class that
+enforces its invariant, where the record documented one in a comment.
 
-The visible cost landed, as before, on `toPlayerTurn` — briefly, and then not at all. That adapter
-used to copy the cursor because `src/` declared its fields writable; after the split it would have had
-to *construct* a `MutableDeckCursor`, an object of a foreign class carrying a policy this file rejects,
-for a field `renderPlayerTurn` never reads. Instead the formatter was narrowed to the three fields it
-actually uses and the adapter was deleted. **The split's only real cost was paid by removing a
-function rather than by adding one** — see the section on that coupling below.
+Three things worth reading off the trip rather than arguing in the abstract:
+
+- **The direction was not a coin flip.** Immutability is a *hard* requirement here and a *soft
+  preference* there. `states()` collects every intermediate state, and one shared mutable cursor would
+  make every state in the trace report the final position. `src/` only ever got a tidier deal loop out
+  of mutating. When they merged, the hard requirement won.
+- **The copy discipline scales with exposure.** This fork could have been mutable-with-copies too — at
+  a copy per transition, against two sites in `src/`. How expensive shared mutable state is depends on
+  how much of the round you expose as data, which is this fork's entire thesis arriving in one field.
+- **`DeckExhaustedError` never split**, and is still imported. Running out of cards is the same failure
+  under either design. An error carries no policy to disagree about.
+
+The visible cost landed, briefly, on `toPlayerTurn`, and then not at all. That adapter used to copy the
+cursor because `src/` declared its fields writable; during the split it would have had to *construct* a
+`MutableDeckCursor`, an object of a foreign class, for a field `renderPlayerTurn` never reads. Instead
+the formatter was narrowed to the three fields it uses and the adapter was deleted — see the section on
+that coupling below. **The split's only real cost was paid by removing a function rather than adding
+one.**
+
 
 There is deliberately **no scripted driver** (`playRound(deck, playerName, actions)`). It existed
 while this was one standalone file, and it was an artefact of that: tests drive `step` directly,
