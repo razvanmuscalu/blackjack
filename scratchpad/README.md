@@ -104,7 +104,7 @@ watch the moments in between. It is not the right shape because it is more princ
 
 ```
 scratchpad/
-  game.ts   RoundState, step, advance, toResult, toPlayerTurn, states
+  game.ts   RoundState, step, advance, toResult, states
   main.ts   the terminal loop — the only module here that touches `process`
 ```
 
@@ -117,7 +117,7 @@ nothing else. Everything that is not the round is imported from `src/` unchanged
 | `deck-source.ts` | `fetchDeck` |
 | `render.ts` | `renderResult`, `renderPlayerTurn` |
 | `card.ts`, `hand.ts` | `Card`, `score`, `isBust`, `isBlackjack` |
-| `game.ts` | `DeckCursor`, `Participant`, `Outcome`, `RoundResult`, `PlayerAction`, `PlayerTurn`, `DeckExhaustedError` |
+| `game.ts` | `Participant`, `Outcome`, `RoundResult`, `PlayerAction`, `DeckExhaustedError` |
 
 What is duplicated rather than imported is three private constants — `DEALER_NAME`, `DEALER_STANDS_AT`
 and `CARDS_PER_HAND` — because `src/game.ts` keeps them private, and exporting them to suit a proposal
@@ -126,13 +126,41 @@ it (a push is an `Outcome` now, so no piece of *user-visible output* is duplicat
 `CARDS_PER_HAND` took its place. All three that remain are rules, and a rule drifting means the two
 forks stop playing the same game.
 
-`DeckCursor` is the interesting borrow. It exists in `src/` *because* `draw` advances it in place —
-JavaScript gives a callee no way to advance a caller's number, so a position in the deck had to
-become an object there. This fork never mutates one, so it takes the name and the shape and leaves
-the reason behind. That it still fits is the point: "how far into the deck we are" is a concept both
-designs have, and only one of them needed an object to express it. The one place the mismatch costs
-anything is `toPlayerTurn`, which copies the cursor rather than sharing it — `src/` declares those
-fields writable and states the rule that goes with that, *never shared*.
+The cursor was the interesting borrow, and it is now the interesting **split** — the one item where
+the two designs stopped being able to share a name.
+
+It was borrowed with its reason discarded. It exists in `src/` *because* drawing advances it in
+place — JavaScript gives a callee no way to advance a caller's number, so a position in the deck had
+to become an object there. This fork never mutated one, so it took the shape and left the reason
+behind, and that it still fitted was the point: "how far into the deck we are" is a concept both
+designs have, and only one of them needed an object to express it.
+
+Then `src/` made it a class, to put its *"mutable, and never shared"* rule inside the type instead of
+in a comment every caller has to obey. **A record is a shape; a class is a shape plus a policy.** Two
+designs can share a shape they use differently. They cannot share a policy they disagree about:
+`MutableDeckCursor.draw()` advances the receiver and returns a card, while this fork's
+`ImmutableDeckCursor.draw()` advances nothing and returns a card *and a new cursor*. There is no
+version serving both — one offering `draw()` and `next()` together would be a class with no
+invariant, which is the whole of what a class is for. So the fork declares its own, and encapsulation
+bought locality by spending reuse.
+
+Two things worth reading off the split rather than arguing in the abstract:
+
+- **The asymmetry in privacy.** `src/`'s cursor hides both fields behind `#`; this one leaves them
+  `readonly` and public. Privacy is a response to mutation — there is nothing here for a caller to
+  break, so hiding the fields would protect against nothing. And the fork that never needed the
+  mutation is the one the class helps *more*: `src/` names its rule and still cannot enforce it,
+  because private fields do not stop two callers sharing one cursor. Here the rule does not exist.
+  A class earns its keep by what it forbids, and immutability forbids more than privacy does.
+- **`DeckExhaustedError` survived**, and is still imported. Running out of cards is the same failure
+  under either design. An error carries no policy to disagree about, so nothing forced it apart.
+
+The visible cost landed, as before, on `toPlayerTurn` — briefly, and then not at all. That adapter
+used to copy the cursor because `src/` declared its fields writable; after the split it would have had
+to *construct* a `MutableDeckCursor`, an object of a foreign class carrying a policy this file rejects,
+for a field `renderPlayerTurn` never reads. Instead the formatter was narrowed to the three fields it
+actually uses and the adapter was deleted. **The split's only real cost was paid by removing a
+function rather than by adding one** — see the section on that coupling below.
 
 There is deliberately **no scripted driver** (`playRound(deck, playerName, actions)`). It existed
 while this was one standalone file, and it was an artefact of that: tests drive `step` directly,
@@ -196,8 +224,8 @@ The catch, and it is still the reason this shape was not chosen for the submissi
 is in that fixture because the *type* demands it, not because the rule cares — only the cursor's deck
 and Alice's hand are load-bearing. Every transition test carries the whole context whether it needs it
 or not, and a state machine's fixtures drift toward "construct the universe" as the context grows.
-Sharing `DeckCursor` with `src/` softened this a little — two of the fixture's fields arrive as one named
-thing — but softened is not solved. F2 pushed the other way: the context now has to survive being handed
+Having a cursor type at all softens this a little — two of the fixture's fields arrive as one named
+thing — but softened is not solved, and the class version costs a `new` where a literal used to do. F2 pushed the other way: the context now has to survive being handed
 to a human and handed back.
 
 F8 pushed hardest of all, and this example is the evidence. Bob is in that fixture *only* so that seat 1
@@ -218,16 +246,37 @@ The mitigation, if tests come back, is to export `participant()` so a fixture re
 yet — nothing on this branch consumes it, and an export with no caller is a guess about a test that
 does not exist. Worth knowing the answer is one line away.
 
-## One coupling this fork exposes
+## One coupling this fork exposed, and how it got closed
 
-`renderPlayerTurn` takes a whole `PlayerTurn` when it only ever reads the dealer, the seats and the
-active index, so this fork needs `toPlayerTurn` to render its own live table. Widening that signature
-would decouple the formatter from any particular round shape, and it was the change I would have made
-first if this design were adopted.
+`renderPlayerTurn` used to take a whole `PlayerTurn` while reading three of its five fields — the
+dealer, the seats and the active index — so this fork needed a `toPlayerTurn` adapter to print its own
+live table. Widening that signature was the change this section said it would make first.
 
-F8 undercut it. Pre-F8 the widening was `(dealer, player)` — two arguments, obviously better than an
-object that named a round shape. It is now `(dealer, players, active)`, and a three-argument signature
-where two of the three have to agree about an index is not obviously better than the object at all. The
-coupling became more defensible by accident, which is worth knowing: it is the one place where widening
-the table argued *for* `src/`'s shape rather than against it. Still not changed here — `src/` is the
-submission, and a proposal that edits the thing it proposes an alternative to is no longer a comparison.
+F8 undercut it, and the section then sat unresolved for three items. Pre-F8 the widening was
+`(dealer, player)` — two arguments, obviously better than an object that named a round shape. It became
+`(dealer, players, active)`, and a three-argument signature where two of the three have to agree about
+an index is not obviously better than the object at all. So the coupling became more defensible by
+accident, and stayed.
+
+**The cursor becoming a class is what dislodged it**, which is the part worth telling. Under a record
+the adapter's cost was one `{ ...cursor }` — a shallow copy, cheap enough to note and move on. Once
+`src/` made its cursor a class with a policy this fork rejects, the same line became *construct an
+object of a foreign class to satisfy a field the formatter never reads*, and that is not a thing you
+shrug at. Encapsulation did not create the coupling. It repriced it.
+
+The fix, once it was worth making, also answered F8's objection rather than accepting it.
+`renderPlayerTurn` now takes a named object of exactly the three fields it reads. That is not three
+arguments — the index stays beside the list it indexes — and it still refuses to ask for a round. The
+objection had been to the *shape* of the fix, not to the fix.
+
+Two things fell out. `toPlayerTurn` is gone rather than rewritten, so the fork borrows one less type
+(`PlayerTurn`) and touches none of `src/`'s classes. And `main.ts` lost a difference: what was
+DIFFERENCE 2 does not exist, because a `"player-turn"` state *is* what the formatter asks for. A state
+machine's state satisfying a consumer's contract with no adapter is this design working rather than
+being worked around — the one place in the ledger where the fork got straightforwardly better.
+
+The rule that kept this closed for so long — *`src/` is the submission, and a proposal that edits the
+thing it proposes an alternative to is no longer a comparison* — is still right, and this does not
+break it. The narrowing stands on its own in `src/`: a formatter that demands a whole round to read
+three fields is over-coupled whether or not a fork exists. The fork revealed it; it is not the reason
+it changed.

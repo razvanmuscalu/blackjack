@@ -98,19 +98,81 @@ export type PlayerAction = "hit" | "stand";
  *
  * A2: index 0 is the top and draws move forwards, so "how many are gone" is the whole of the state.
  *
- * It is an object rather than a bare number because `draw` has to advance it, and JavaScript gives a
+ * It is an object rather than a bare number because drawing has to advance it, and JavaScript gives a
  * callee no way to advance a caller's number — there is no out-parameter for a primitive. That is the
- * only reason this type exists, and it is what lets A8's bounds check live in one place while the
- * deal stays a loop of single `draw` calls.
+ * only reason this concept is a value at all, and it is what lets A8's bounds check live in one place
+ * while the deal stays a loop of single `draw` calls.
  *
- * Mutable, and never shared. Every function that draws copies the cursor it was given, advances the
- * copy, and puts the copy in the round it returns, so nothing changes underneath a value someone else
- * is still holding.
+ * A class, and the only one here that is not an `Error`. What it buys is that the rule this concept
+ * used to state in a comment — *"mutable, and never shared; every function that draws copies the
+ * cursor it was given"* — stops being a discipline every caller has to remember. `#deck` and `#drawn`
+ * are unreachable from outside, so nobody can read the position, edit it, or copy a cursor by
+ * spreading it. `copy()` is the only way to get a second one, and it has a name.
+ *
+ * The half it does *not* buy, stated because the omission is the interesting part: privacy does not
+ * fix aliasing. Nothing here stops two callers holding the same cursor while one advances it under
+ * the other — hiding the fields makes the rule nameable, not enforced. What removes that hazard is
+ * not mutating at all, which is what the fork under `scratchpad/` does, and why its cursor is a
+ * different class rather than this one. Two designs can share a *shape*; they cannot share a policy
+ * they disagree about.
+ *
+ * `#` rather than TypeScript's `private`, and the difference matters twice. `private` is erased
+ * before the code runs, so it is a promise to the compiler; `#` is a real JavaScript field that
+ * nothing outside the class can name. And a class with `#` fields is *nominal* — the one way to
+ * escape TypeScript's structural typing — so an object literal of the right shape can no longer
+ * stand in for a cursor, and `{ ...cursor }` stops type-checking rather than silently producing a
+ * cursor-shaped object with no cursor in it.
  */
-export type DeckCursor = {
-  deck: Card[];
-  drawn: number;
-};
+export class MutableDeckCursor {
+  #deck: Card[];
+  #drawn: number;
+
+  /**
+   * `drawn` defaults because a round starts at the top of the deck, which is what every caller in
+   * this file wants. The explicit position exists for one caller elsewhere: `scratchpad/game.ts`
+   * keeps its own immutable cursor and has to hand a `PlayerTurn` one of these.
+   *
+   * Written as two assignments rather than as parameter properties (`constructor(private deck: ...)`)
+   * because `erasableSyntaxOnly` is on in `tsconfig.json`: Node strips types rather than compiling
+   * them, and a parameter property is syntax that has to be *transformed*, not erased. The tidiest
+   * thing TypeScript offers for writing a constructor is the one thing this runtime cannot run.
+   */
+  constructor(deck: Card[], drawn = 0) {
+    this.#deck = deck;
+    this.#drawn = drawn;
+  }
+
+  /**
+   * A8, in the one place a card is taken.
+   *
+   * Rarely reached with the 52 cards the endpoint sends, which is the point: if it throws, either the
+   * deck source returned something unexpected or the table is too big for one deck (F9), and both are
+   * cases where silence would be harmful.
+   *
+   * `DeckExhaustedError` stays declared below rather than moving in here, and stays shared with the
+   * fork. An error has no policy to disagree about — it is the same failure under either design — so
+   * it survives the split the cursor did not.
+   */
+  draw(): Card {
+    if (this.#drawn >= this.#deck.length) {
+      throw new DeckExhaustedError(this.#deck.length);
+    }
+    const card = this.#deck[this.#drawn];
+    this.#drawn += 1;
+    return card;
+  }
+
+  /**
+   * A second cursor at the same position, safe to advance.
+   *
+   * This is the `{ ...cursor }` that used to appear at every drawing site, with a name and in one
+   * place. The deck is shared rather than copied: it is never written to, and copying 52 cards per
+   * draw to protect against a mutation nobody performs is a cost with no matching risk.
+   */
+  copy(): MutableDeckCursor {
+    return new MutableDeckCursor(this.#deck, this.#drawn);
+  }
+}
 
 /**
  * A round that has stopped because it needs a player's decision.
@@ -148,12 +210,13 @@ export type PlayerTurn = {
    */
   dealer: Participant;
   /**
-   * Where the round got to in the deck — the continuation, in one field. Carried as a `DeckCursor`
-   * rather than as a loose array and index because every function here either advances it or hands it
-   * on whole, and splitting it apart only to put it back together made the concept vanish between the
-   * two halves.
+   * Where the round got to in the deck — the continuation, in one field. Carried as a cursor rather
+   * than as a loose array and index because every function here either advances it or hands it on
+   * whole, and splitting it apart only to put it back together made the concept vanish between the
+   * two halves. Since it became a class, splitting it apart is not even expressible: the position is
+   * private and there is no index to carry separately.
    */
-  cursor: DeckCursor;
+  cursor: MutableDeckCursor;
 };
 
 /**
@@ -211,7 +274,7 @@ export class DeckExhaustedError extends Error {
  * card, so it is not cosmetic on a fixed deck.
  */
 export function startRound(deck: Card[], playerNames: string[]): Round {
-  const cursor: DeckCursor = { deck, drawn: 0 };
+  const cursor = new MutableDeckCursor(deck);
 
   // F5 + F8: a card to each player in seat order, then one to the dealer, twice — the real deal, not
   // R6's two-then-two. F5 wrote this as four `draw` calls for two hands; with N players it has to be
@@ -220,9 +283,9 @@ export function startRound(deck: Card[], playerNames: string[]): Round {
   const dealerHand: Card[] = [];
   for (let round = 0; round < CARDS_PER_HAND; round += 1) {
     for (const hand of playerHands) {
-      hand.push(draw(cursor));
+      hand.push(cursor.draw());
     }
-    dealerHand.push(draw(cursor));
+    dealerHand.push(cursor.draw());
   }
 
   // Every hand is final as far as the deal is concerned, so all of them become participants here.
@@ -272,10 +335,12 @@ export function applyPlayerAction(playerTurn: PlayerTurn, action: PlayerAction):
 function hit(playerTurn: PlayerTurn): Round {
   // Copies, both of them, for the same reason: the caller still holds the turn that came in, and
   // `draw` advances a cursor in place while `push` would edit the caller's array. A function that
-  // reaches back and mutates its own argument is a bad thing to have to explain.
-  const cursor: DeckCursor = { ...playerTurn.cursor };
+  // reaches back and mutates its own argument is a bad thing to have to explain. The cursor's copy
+  // has a name now — `{ ...playerTurn.cursor }` would no longer compile, which is the point of the
+  // fields being private.
+  const cursor = playerTurn.cursor.copy();
   const active = playerTurn.players[playerTurn.active];
-  const hand = [...active.hand, draw(cursor)];
+  const hand = [...active.hand, cursor.draw()];
 
   // `with` rather than assigning into a copy: it returns a new array with one element replaced, which
   // is exactly the sentence, and it cannot accidentally edit the array the caller is still holding.
@@ -312,7 +377,7 @@ function advance(
   players: Participant[],
   next: number,
   dealer: Participant,
-  cursor: DeckCursor,
+  cursor: MutableDeckCursor,
 ): Round {
   if (next < players.length) {
     return turn(players, next, dealer, cursor);
@@ -335,16 +400,16 @@ function advance(
 function dealerPlays(
   players: Participant[],
   dealerAtDeal: Participant,
-  cursorAtTurn: DeckCursor,
+  cursorAtTurn: MutableDeckCursor,
 ): SettledRound {
   // Copies, as in `hit`, and for the same reason.
-  const cursor: DeckCursor = { ...cursorAtTurn };
+  const cursor = cursorAtTurn.copy();
   const dealerHand = [...dealerAtDeal.hand];
 
   // A13: the condition is tested before drawing. A do-while would deal a card to a dealer who is
   // already standing — with a hand of 17 dealt outright, that is a card they never earned.
   while (score(dealerHand) < DEALER_STANDS_AT) {
-    dealerHand.push(draw(cursor));
+    dealerHand.push(cursor.draw());
   }
 
   // The dealer's hand stops changing here, so this is where it becomes a participant. Every comparison
@@ -408,22 +473,6 @@ function allLose(players: Participant[]): Participant[] {
 }
 
 /**
- * A8, in the one place a card is taken.
- *
- * Rarely reached with the 52 cards the endpoint sends, which is the point: if it throws, either the
- * deck source returned something unexpected or the table is too big for one deck (F9), and both are
- * cases where silence would be harmful.
- */
-function draw(cursor: DeckCursor): Card {
-  if (cursor.drawn >= cursor.deck.length) {
-    throw new DeckExhaustedError(cursor.deck.length);
-  }
-  const card = cursor.deck[cursor.drawn];
-  cursor.drawn += 1;
-  return card;
-}
-
-/**
  * A round waiting on a player.
  *
  * Takes participants already scored rather than building them from names and hands. That is the rule
@@ -440,7 +489,7 @@ function  turn(
   players: Participant[],
   active: number,
   dealer: Participant,
-  cursor: DeckCursor,
+  cursor: MutableDeckCursor,
 ): PlayerTurn {
   return { status: "player-turn", players, active, dealer, cursor };
 }

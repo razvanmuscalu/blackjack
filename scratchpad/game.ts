@@ -5,28 +5,96 @@
 // the command line, fetching the deck, scoring a hand, printing a line — is imported from `src/`
 // unchanged, because none of it has an opinion about the shape of a round.
 //
-// Pure: no I/O, no clock, no randomness. The two conversions at the bottom (`toResult`,
-// `toPlayerTurn`) are the seam back to the shared vocabulary, so `src/render.ts` formats this fork's
-// output with the same code it formats the submission's.
+// Pure: no I/O, no clock, no randomness. The conversion at the bottom (`toResult`) is the seam back
+// to the shared vocabulary, so `src/render.ts` formats this fork's output with the same code it
+// formats the submission's.
+//
+// There used to be a second conversion, `toPlayerTurn`, because `renderPlayerTurn` demanded a whole
+// `src` `PlayerTurn` to print a live table. It is gone: that formatter now asks for the dealer, the
+// seats and the active index, which a `"player-turn"` state already is. A machine state satisfying a
+// formatter's contract with no adapter in between is this shape working, rather than being worked
+// around.
 
 import { type Card } from "../src/card.ts";
 import { isBlackjack, isBust, score } from "../src/hand.ts";
 import {
-  type DeckCursor,
   type Outcome,
   type Participant,
   type PlayerAction,
-  type PlayerTurn,
   type RoundResult,
   DeckExhaustedError,
 } from "../src/game.ts";
 
-// `DeckCursor` is borrowed with its reason discarded, and that is worth saying out loud. It exists
-// in `src/game.ts` *because* `draw` advances it in place — JavaScript gives a callee no way to
-// advance a caller's number, so a position in the deck had to become an object there. Nothing here
-// mutates one; `drawFrom` returns a new cursor and the old one stays valid. The type still fits
-// exactly, which is the point: "how far into the deck we are" is a concept both designs have, and
-// only one of them needed an object to express it.
+// The cursor used to be borrowed from `src/game.ts`, with its reason discarded: it existed there
+// *because* `draw` advances it in place, nothing here mutated one, and the record still fitted
+// exactly. The note said that was the point — "how far into the deck we are" is a concept both
+// designs have, and only one of them needed an object to express it.
+//
+// That borrow ended the moment the concept stopped being a record. `src/` made its cursor a class to
+// put the *"never shared"* rule inside the type, and a class is a shape **plus a policy**: its `draw`
+// advances the receiver and hands back a card, while the one below advances nothing and hands back a
+// cursor. A shape can be shared by two designs that use it differently. A policy they disagree about
+// cannot be, and there is no version of this type that serves both — one offering `draw()` and
+// `next()` together would be a class with no invariant at all, which is the whole of what a class is
+// for.
+//
+// So the fork now declares its own, and the ledger is the finding: encapsulation bought locality and
+// spent reuse. What survived the split is `DeckExhaustedError`, still imported above — running out of
+// cards is the same failure under either design, because an error carries no policy to disagree with.
+
+/**
+ * A position in the deck. Immutable: drawing returns the card and a *new* cursor, and the one drawn
+ * from stays valid at its old position.
+ *
+ * The asymmetry with `MutableDeckCursor` is deliberate and is the more interesting half of doing this
+ * twice. That one hides both fields behind `#`; this one leaves them public and `readonly`. **Privacy
+ * is a response to mutation.** There is no invariant here for a caller to break — no position to
+ * advance underneath somebody, nothing to copy before use — so hiding the fields would be protecting
+ * a value that cannot be damaged. It is the same reason a Scala case class exposes what it holds.
+ *
+ * The honest footnote: this used to have a second justification, that `toPlayerTurn` legitimately read
+ * both fields. That function is gone, and with it the last external reader — so "hide them anyway, no
+ * caller needs them" is now available and is a fair position. Left public because the principle is the
+ * point rather than the surface area: the difference between these two classes should be the policy
+ * that forced them apart, and privacy is downstream of that policy rather than a second choice.
+ *
+ * Which is the result worth carrying out of the experiment: the fork that never needed the mutation
+ * is the one the class helps *more*. `src/`'s class names its rule and still cannot enforce it —
+ * private fields do not stop two callers sharing one cursor. Here the rule does not exist to enforce.
+ * A class earns its keep by what it forbids, and immutability forbids more than privacy does.
+ *
+ * `readonly` is a compile-time promise and nothing more: it stops the fields being reassigned, not
+ * `deck.push(card)`. That is the same discipline already governing the `hand` arrays inside the
+ * participants below, and claiming a deeper guarantee on this one field would be claiming something
+ * its neighbours do not have.
+ */
+class ImmutableDeckCursor {
+  readonly deck: Card[];
+  readonly drawn: number;
+
+  // Two assignments rather than parameter properties: `erasableSyntaxOnly` is on in `tsconfig.json`,
+  // because Node strips types rather than compiling them, and a parameter property is syntax that has
+  // to be transformed. Both forks pay this, so it is a fact about the runtime rather than the design.
+  constructor(deck: Card[], drawn = 0) {
+    this.deck = deck;
+    this.drawn = drawn;
+  }
+
+  /**
+   * A8, in the one place a card is taken. Returns the card and the advanced cursor.
+   *
+   * This is `drawFrom` from before the split, moved onto the thing it was already the only operation
+   * on — which is all becoming a class amounted to here. The tuple is what makes the round immutable:
+   * a caller cannot take a card without also being handed the position that taking it produced, and
+   * cannot forget to keep it.
+   */
+  draw(): [Card, ImmutableDeckCursor] {
+    if (this.drawn >= this.deck.length) {
+      throw new DeckExhaustedError(this.deck.length);
+    }
+    return [this.deck[this.drawn], new ImmutableDeckCursor(this.deck, this.drawn + 1)];
+  }
+}
 
 // The three constants below are redeclared rather than imported. `src/game.ts` keeps its copies
 // private, and exporting them so a design proposal sitting beside the program can reach them would be
@@ -59,13 +127,12 @@ const CARDS_PER_HAND = 2;
 
 // Everything every phase needs. The cursor travels *inside* the state — that is the price of `step`
 // being total: it cannot close over a `draw()` the way a single `playRound` function can.
-// `src/game.ts` pays a smaller version of the same price post-F2, where the same `DeckCursor` became
-// a field on the turn it hands back.
+// `src/game.ts` pays a smaller version of the same price post-F2, where its own cursor became a field
+// on the turn it hands back.
 //
-// `readonly cursor`, not `Readonly<DeckCursor>`: the field cannot be replaced, and the discipline
-// about not editing what is inside it is the same one that already governs the `hand` arrays inside
-// the two participants below. A deeper guarantee on this one field would claim something its
-// neighbours do not have.
+// `readonly cursor` is now belt and braces: the field cannot be replaced here, and the cursor it
+// holds cannot be advanced anywhere. Before the split this line was the only thing standing between
+// the fork and a mutable type it had borrowed.
 //
 // The sides are `Participant`s rather than a name and a `Card[]` — the same vocabulary `src/game.ts`
 // settles into, for the same reason `PlayerAction` is imported rather than redeclared. That prediction
@@ -79,7 +146,7 @@ const CARDS_PER_HAND = 2;
 // not something the type enforces, and it is the price of the guard on `stepDealerTurn` being a field
 // read rather than a scoring pass.
 type RoundContext = {
-  readonly cursor: DeckCursor;
+  readonly cursor: ImmutableDeckCursor;
   /** F8: every seat, in the order they were dealt and the order they act. */
   readonly players: Participant[];
   readonly dealer: Participant;
@@ -135,7 +202,7 @@ export type SettledState = Extract<RoundState, { phase: "settled" }>;
 export function initialState(deck: Card[], playerNames: string[]): RoundState {
   return {
     phase: "dealing",
-    cursor: { deck, drawn: 0 },
+    cursor: new ImmutableDeckCursor(deck),
     players: playerNames.map((name) => participant(name, [])),
     dealer: participant(DEALER_NAME, []),
   };
@@ -206,11 +273,11 @@ function stepDealing(state: RoundState): RoundState {
   const dealerHand: Card[] = [];
   for (let round = 0; round < CARDS_PER_HAND; round += 1) {
     for (const hand of hands) {
-      const [card, next] = drawFrom(cursor);
+      const [card, next] = cursor.draw();
       hand.push(card);
       cursor = next;
     }
-    const [card, next] = drawFrom(cursor);
+    const [card, next] = cursor.draw();
     dealerHand.push(card);
     cursor = next;
   }
@@ -257,7 +324,7 @@ function stepPlayerTurn(state: PlayerTurnState, action?: PlayerAction): RoundSta
     return handOver(state, state.players, state.cursor, state.active + 1);
   }
 
-  const [card, cursor] = drawFrom(state.cursor);
+  const [card, cursor] = state.cursor.draw();
   const players = state.players.with(state.active, withCard(state.players[state.active], card));
 
   // R11 + F8: a bust used to be a `"settled"` state, because the only player busting left nobody to
@@ -288,7 +355,7 @@ function stepPlayerTurn(state: PlayerTurnState, action?: PlayerAction): RoundSta
 function handOver(
   state: PlayerTurnState,
   players: Participant[],
-  cursor: DeckCursor,
+  cursor: ImmutableDeckCursor,
   next: number,
 ): RoundState {
   if (next < players.length) {
@@ -316,7 +383,7 @@ function stepDealerTurn(state: RoundState): RoundState {
   // The guard reads a field rather than calling `score`: the total came with the state, put there by
   // whichever transition last dealt this side a card.
   if (state.dealer.score < DEALER_STANDS_AT) {
-    const [card, cursor] = drawFrom(state.cursor);
+    const [card, cursor] = state.cursor.draw();
     return { ...state, phase: "dealer-turn", cursor, dealer: withCard(state.dealer, card) };
   }
 
@@ -385,20 +452,6 @@ function allLose(players: Participant[]): Participant[] {
 }
 
 /**
- * A8, in the one place a card is taken. Returns the card and the advanced cursor.
- *
- * Takes the cursor rather than the whole round, which is the argument it actually reads — the same
- * shape `src/game.ts`'s `draw` takes, differing only in handing back a new cursor instead of
- * advancing the one it was given.
- */
-function drawFrom(cursor: DeckCursor): [Card, DeckCursor] {
-  if (cursor.drawn >= cursor.deck.length) {
-    throw new DeckExhaustedError(cursor.deck.length);
-  }
-  return [cursor.deck[cursor.drawn], { deck: cursor.deck, drawn: cursor.drawn + 1 }];
-}
-
-/**
  * Run the machine as far as it goes on its own: to `"settled"`, or to the player's decision.
  *
  * The counterpart of `"player-turn"` being a fixed point, and the reason the two costs F2 added are
@@ -432,35 +485,6 @@ export function advance(state: RoundState): PlayerTurnState | SettledState {
  */
 export function toResult(state: SettledState): RoundResult {
   return { dealer: state.dealer, players: state.players };
-}
-
-/**
- * The live turn, as `src/render.ts` wants it — so the fork prints through the submission's
- * formatter rather than growing a second one that could disagree with it about R15.
- *
- * A rearrangement and nothing more — and less of one than it used to be. Both designs now hold two
- * `Participant`s and the same `DeckCursor`, so this copies three fields and adds a tag; nothing is
- * built to satisfy a parameter, and nothing is scored on the way out.
- *
- * The cursor is copied rather than passed by reference, which is the one line `DeckCursor`'s
- * mutability costs the fork. `src/game.ts` declares its fields writable because `draw` advances
- * them in place, and states the rule that goes with that: never shared. Handing a consumer the
- * object this state is holding would break it — a shallow copy is the boundary between an immutable
- * round and a type designed to be mutated.
- *
- * That said, this function is only needed because `renderPlayerTurn` takes a whole `PlayerTurn` when it
- * reads a dealer, a list of players and an index. F8 weakened the fix the README proposes for that: what
- * was a widening to two arguments would now be three, which is a worse signature than the object it was
- * meant to replace. The coupling is more defensible than it was, by accident.
- */
-export function toPlayerTurn(state: PlayerTurnState): PlayerTurn {
-  return {
-    status: "player-turn",
-    players: state.players,
-    active: state.active,
-    dealer: state.dealer,
-    cursor: { ...state.cursor },
-  };
 }
 
 /** The one place a hand is scored, so no two states can disagree about a total. */

@@ -2,8 +2,10 @@
 //
 // Deliberately a near-copy of `src/main.ts`, so the two can be read side by side: same argument
 // parsing, same fetch, same single write to stdout as the last statement, same A9 failure handling.
-// Every line that differs is a line the state machine caused, and there are two of them, marked
-// below.
+// Every line that differs is a line the state machine caused, and there is now exactly one of them,
+// marked below. There were two until `renderPlayerTurn` stopped demanding a whole round to print a
+// live table — the second difference was an adapter this file needed only because a formatter asked
+// for more than it read.
 //
 // Nothing imports this file and no test runs it. Like its counterpart in `src/`, it is wiring: each
 // line is either a call into a module that is already exercised elsewhere or a `process`
@@ -20,7 +22,6 @@ import {
   advance,
   initialState,
   step,
-  toPlayerTurn,
   toResult,
   type PlayerTurnState,
   type SettledState,
@@ -81,10 +82,14 @@ async function askUntilSettled(playerTurn: PlayerTurnState): Promise<SettledStat
   try {
     let turn = playerTurn;
 
-    // DIFFERENCE 2: rendering goes through `toPlayerTurn`, because the machine keeps the whole round in
-    // one bag and the formatter wants the dealer, the seats and the active index out of it. The price of
-    // a state every phase can share is that no phase hands anyone exactly what they asked for.
-    process.stderr.write(renderPlayerTurn(toPlayerTurn(turn)));
+    // There used to be a DIFFERENCE 2 here: rendering went through a `toPlayerTurn` adapter, because
+    // the machine keeps the whole round in one bag and the formatter demanded a `src` `PlayerTurn` to
+    // get the dealer, the seats and the active index out of it. The price of a state every phase can
+    // share, it said, is that no phase hands anyone exactly what they asked for.
+    //
+    // `renderPlayerTurn` now asks for those three fields and nothing else, and a `"player-turn"` state
+    // is already them — so the adapter is gone and the difference with it. One remains, above.
+    process.stderr.write(renderPlayerTurn(turn));
 
     for await (const line of prompts) {
       const action = parsePlayerAction(line);
@@ -104,7 +109,7 @@ async function askUntilSettled(playerTurn: PlayerTurnState): Promise<SettledStat
 
       // Either way the player is being asked again — after a bad answer with the same hand, after a
       // good one with the card it earned them.
-      process.stderr.write(renderPlayerTurn(toPlayerTurn(turn)));
+      process.stderr.write(renderPlayerTurn(turn));
     }
 
     throw new Error("input ended before the round finished");

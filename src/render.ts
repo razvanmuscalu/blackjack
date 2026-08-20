@@ -9,7 +9,7 @@
 // arrangement exists to prevent.
 
 import { formatCard, type Card } from "./card.ts";
-import { type Participant, type PlayerTurn, type RoundResult } from "./game.ts";
+import { type Participant, type RoundResult } from "./game.ts";
 import { type Seat } from "./table.ts";
 
 /**
@@ -93,6 +93,33 @@ function formatDealerUpcard(dealer: Participant): string {
 }
 
 /**
+ * What this formatter needs, and nothing else: the dealer, the seats, and which seat is being asked.
+ *
+ * `renderPlayerTurn` used to take a whole `PlayerTurn` and read three of its five fields. A round is
+ * not the formatter's business — the deck cursor least of all — and demanding one meant that anything
+ * wanting a live table printed had to *be* a round, or build a fake one. The fork under `scratchpad/`
+ * had to do exactly that, and once `src/`'s cursor became a class it had to construct an object of a
+ * class it disagrees with to satisfy a field this module never reads. That is what made the coupling
+ * worth removing rather than worth noting: it was always wrong, and it only became expensive when the
+ * cursor stopped being a record anyone could fake.
+ *
+ * Narrowing the parameter rather than splitting it into three, which is the version this repo argued
+ * itself out of once. Before F8 the obvious fix was two arguments, `(dealer, player)`. F8 made it
+ * three, `(dealer, players, active)`, where two of the three have to agree about an index — not
+ * obviously better than the object it replaced, so it was left alone. A named object holding exactly
+ * the three fields is not three arguments: the index stays beside the list it indexes, and the
+ * signature still refuses to ask for a round.
+ *
+ * Not exported. Nothing needs to name it — a caller satisfies it by shape, which is what structural
+ * typing is for — and an export with no importer is a guess about a caller that does not exist.
+ */
+type LiveTable = {
+  readonly dealer: Participant;
+  readonly players: Participant[];
+  readonly active: number;
+};
+
+/**
  * F2, F8: what the table looks like to the player being asked.
  *
  * The dealer's line above the players', in R15's dealer-then-players order, so the live table and the
@@ -107,15 +134,17 @@ function formatDealerUpcard(dealer: Participant): string {
  *
  * Ends with the prompt and no newline: the answer is typed on the same line.
  */
-export function renderPlayerTurn(playerTurn: PlayerTurn): string {
+export function renderPlayerTurn(table: LiveTable): string {
   const lines = [
-    formatDealerUpcard(playerTurn.dealer),
-    ...playerTurn.players.map((player) => formatParticipant(player)),
+    formatDealerUpcard(table.dealer),
+    ...table.players.map((player) => formatParticipant(player)),
   ];
 
   // `active` always indexes a real seat — `game.ts` settles the round rather than building a turn once
-  // the last player is done — so this cannot be `undefined` at runtime.
-  const active = playerTurn.players[playerTurn.active];
+  // the last player is done — so this cannot be `undefined` at runtime. That is a promise made by
+  // whoever built the table, not by this type: a narrower parameter cannot enforce it, and the wider
+  // one could not either.
+  const active = table.players[table.active];
   return `${lines.join("\n")}\n${active.name}, ${ACTION_PROMPT}`;
 }
 
