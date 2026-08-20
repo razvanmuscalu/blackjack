@@ -88,3 +88,17 @@ export function parsePlayerAction(line: string): PlayerAction | undefined {
       return undefined;
   }
 }
+
+/**
+ * F6: whether the answer to "another round?" was yes.
+ *
+ * `y`/`yes` is yes and everything else is no — deliberately unlike `parsePlayerAction`, which
+ * returns `undefined` so the caller can ask again. The asymmetry is about what a misread answer
+ * costs: there it would spend a card the player never asked for, so the program has to ask again;
+ * here it ends a session the player can start again by running the program. Re-prompting for a typo
+ * at the cheaper of the two prompts is a branch that buys nothing.
+ */
+export function parseAnotherRound(line: string): boolean {
+  const answer = line.trim().toLowerCase();
+  return answer === "yes" || answer === "y";
+}

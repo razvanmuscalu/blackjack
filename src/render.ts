@@ -10,6 +10,7 @@
 
 import { formatCard, type Card } from "./card.ts";
 import { type Participant, type PlayerTurn, type RoundResult } from "./game.ts";
+import { type Seat } from "./table.ts";
 
 /**
  * A10: name, score and hand are separated by space-pipe-space.
@@ -147,4 +148,23 @@ export function renderResult(result: RoundResult): string {
   // A10: exactly one trailing newline. Appended rather than added as a final, empty line — same bytes,
   // but this way the intent is legible.
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * F6: the bankrolls after a round — one `name | chips` line per seat.
+ *
+ * Invented output, in the same way F2's `??` line and F8's outcome column are: R15 formats one
+ * finished round and this program now plays several. It keeps R15's separator so the standings read
+ * as the same table, and stays a block of its own rather than becoming a fifth column on the player
+ * lines. That is a choice about who does the pairing: a fifth column would mean this module zipping
+ * seats to players by index, and `settleBets` is already the one place that does that.
+ *
+ * Leads with a blank line, so successive rounds do not run together on stdout.
+ *
+ * Still no arithmetic here. The chips arrive computed by `table.ts`, for the same reason the scores
+ * arrive computed by `game.ts`.
+ */
+export function renderStandings(seats: Seat[]): string {
+  const lines = seats.map((seat) => [seat.name, String(seat.chips)].join(FIELD_SEPARATOR));
+  return `\n${lines.join("\n")}\n`;
 }

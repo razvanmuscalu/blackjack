@@ -1,12 +1,19 @@
 // The entry point: the only module that touches `process`.
 //
 // Everything above it is a pure function or a single named I/O call, so this file is the wiring and
-// nothing else — read the command line, fetch the deck, play the round, print it.
+// nothing else — read the command line, fetch a deck, play a round, print it, ask whether to go
+// again.
 //
-// F2 added the second kind of I/O. The round now stops to ask, so this file owns the asking: the loop
-// below is the only place in the program where a decision comes from outside. `game.ts` stayed pure by
-// handing control back rather than taking a callback, which means the impurity is here, in one loop,
-// where it can be read.
+// F2 added the second kind of I/O. The round stops to ask, so this file owns the asking: the loops
+// below are the only place in the program where a decision comes from outside. `game.ts` stayed pure
+// by handing control back rather than taking a callback, and F6 does the same thing one level up —
+// `table.ts` says what a round was worth, this file decides whether there is another one.
+//
+// F6 costs this file the property it used to hold most tightly. The single write to stdout is no
+// longer the last statement: a session prints a round at a time, so A9's *"print nothing to stdout on
+// failure"* weakens to *"never print a partial round"*. A deck fetch that fails in round three leaves
+// rounds one and two printed, which is right for a session and is genuinely a weaker guarantee than
+// the one this file made when it played exactly one round.
 //
 // It has no test file of its own, and nothing imports it, so it never runs during `npm test`. That
 // is deliberate rather than an omission: every line here is either a call into a module that is
@@ -17,85 +24,135 @@ import { createInterface } from "node:readline/promises";
 
 import { fetchDeck } from "./deck-source.ts";
 import { applyPlayerAction, startRound, type PlayerTurn, type RoundResult } from "./game.ts";
-import { parseArgs, parsePlayerAction } from "./cli.ts";
-import { renderPlayerTurn, renderResult } from "./render.ts";
+import { parseAnotherRound, parseArgs, parsePlayerAction } from "./cli.ts";
+import { renderPlayerTurn, renderResult, renderStandings } from "./render.ts";
+import { openTable, settleBets, tableIsOpen, type Seat } from "./table.ts";
 
 /** F2: what to say when the answer was neither "hit" nor "stand". */
 const ACTION_HELP = 'blackjack: answer "hit" or "stand"\n';
 
+/** F6: the question between rounds. */
+const ANOTHER_ROUND_PROMPT = "another round? ";
+
 /**
- * R1, R2, R15, A3: one round, start to finish.
+ * F6: every line the player types, from one reader.
  *
- * The single write to stdout is still the last statement, and F2 did not change that. Every step that
- * can fail — including every prompt — happens before it, so A9's "print nothing to stdout on failure"
- * remains a property of the shape of this function rather than a promise made in a comment.
+ * Both prompts read from the same iterator, and that is not a convenience. A `readline` interface
+ * only queues lines while somebody is iterating it, so an interface opened and closed per prompt
+ * drops every line that arrives in between — the bug the comment on `askUntilSettled` describes.
+ * One interface, one iterator, handed to whoever is asking.
+ */
+type Answers = AsyncIterator<string>;
+
+/**
+ * R1, R2, R15, A3, F6: a session — rounds until the player stops or the chips run out.
+ *
+ * The reader is opened before the first deal rather than when a question first needs asking, because
+ * with F6 there is always another question coming: even a round settled by a dealer blackjack ends
+ * with "another round?".
  */
 async function main(): Promise<void> {
   const { deckUrl, playerNames } = parseArgs(process.argv.slice(2));
+  const prompts = createInterface({ input: process.stdin, output: process.stderr });
+  const answers = prompts[Symbol.asyncIterator]();
+
+  try {
+    let seats = openTable(playerNames);
+    do {
+      seats = await playRound(deckUrl, seats, answers);
+    } while (tableIsOpen(seats) && (await askAnotherRound(answers)));
+  } finally {
+    // Whether the session finished or the rules threw, the terminal has to be released or the
+    // process holds stdin open and never exits.
+    prompts.close();
+  }
+}
+
+/**
+ * F6: one round, from a fresh deck, paid out.
+ *
+ * A new deck every round is the whole reason this lands without F9. Several rounds off one deck
+ * would exhaust it — that is what `DeckExhaustedError` is waiting for — and recovering from that is
+ * deck management, which is its own item. Fetching again costs a request and keeps every round a
+ * round of the same game the single-round program played.
+ *
+ * R7, R8, A4: a round can be over before anybody is asked anything — a dealer blackjack settles the
+ * whole table — hence the branch rather than always going through the prompt loop.
+ */
+async function playRound(deckUrl: string, seats: Seat[], answers: Answers): Promise<Seat[]> {
   const deck = await fetchDeck(deckUrl);
+  const round = startRound(deck, seats.map((seat) => seat.name));
+  const result = round.status === "settled" ? round.result : await askUntilSettled(round, answers);
+  const settled = settleBets(seats, result);
 
-  // R7, R8, A4: a round can be over before anybody is asked anything — a dealer blackjack settles the
-  // whole table. Hence the branch rather than a loop that would open stdin only to find it had nothing
-  // to do.
-  const round = startRound(deck, playerNames);
-  const result = round.status === "settled" ? round.result : await askUntilSettled(round);
-
-  // `process.stdout.write`, not `console.log`: `renderResult` already ends with the single trailing
-  // newline A10 asks for, and `console.log` would append a second.
-  process.stdout.write(renderResult(result));
+  // `process.stdout.write`, not `console.log`: both renderers already end with the single trailing
+  // newline A10 asks for, and `console.log` would append a second. One write rather than two, so a
+  // round's result and the chips it moved cannot be interleaved with anything.
+  process.stdout.write(renderResult(result) + renderStandings(settled));
+  return settled;
 }
 
 /**
  * F2, F8: play the round out against whoever is at the other end of stdin.
  *
- * One loop for the whole table, not one per player. It asks whoever `game.ts` says is active and feeds
- * the answer back; who that is, and when the seat moves on, is a rule and stays in the rules module.
- * That is what kept F8 to two lines here — this file never learned that there is more than one player.
+ * One loop for the whole table, not one per player. It asks whoever `game.ts` says is active and
+ * feeds the answer back; who that is, and when the seat moves on, is a rule and stays in the rules
+ * module. That is what kept F8 to two lines here — this file never learned that there is more than
+ * one player.
  *
- * Prompts go to **stderr**, not stdout. The program is still one round printing one result, so stdout
- * stays exactly that result and `blackjack | grep Winner` keeps working while the conversation happens
- * on the terminal. Interactive output on stdout would interleave the two.
+ * Prompts go to **stderr**, not stdout. stdout carries the results and nothing else, so
+ * `blackjack 2>/dev/null` prints the rounds while the conversation happens on the terminal.
  *
- * The interface is iterated rather than asked with `question()`, and that is a bug fix rather than a
- * style: `question()` only consumes a line while it is pending, so lines that arrive between two calls
- * — every line after the first when stdin is a pipe rather than a terminal — are emitted to nobody and
- * lost. `printf 'hit\nhit\nstand\n'` dropped the `stand` and then failed on end-of-input. The async
- * iterator queues lines instead, so a piped round plays exactly as a typed one does.
- *
- * Falling out of the loop means end-of-input with the round unfinished, which is a failure and gets
- * A9's treatment. It is deliberately not read as a stand: standing is a decision, and nobody made it.
+ * End of input with the round unfinished is a failure and gets A9's treatment. It is deliberately
+ * not read as a stand: standing is a decision, and nobody made it.
  */
-async function askUntilSettled(playerTurn: PlayerTurn): Promise<RoundResult> {
-  const prompts = createInterface({ input: process.stdin, output: process.stderr });
-  try {
-    let turn = playerTurn;
-    process.stderr.write(renderPlayerTurn(turn));
+async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promise<RoundResult> {
+  let turn = playerTurn;
+  process.stderr.write(renderPlayerTurn(turn));
 
-    for await (const line of prompts) {
-      const action = parsePlayerAction(line);
-      if (action === undefined) {
-        // An answer the program does not understand costs no card. Guessing on the player's behalf
-        // would spend one they never asked for.
-        process.stderr.write(ACTION_HELP);
-      } else {
-        const round = applyPlayerAction(turn, action);
-        if (round.status === "settled") {
-          return round.result;
-        }
-        turn = round;
-      }
-
-      // Either way the player is being asked again — after a bad answer with the same hand, after a
-      // good one with the card it earned them.
-      process.stderr.write(renderPlayerTurn(turn));
+  for (;;) {
+    const line = await nextAnswer(answers);
+    if (line === undefined) {
+      throw new Error("input ended before the round finished");
     }
 
-    throw new Error("input ended before the round finished");
-  } finally {
-    // Whether the round finished or the rules threw, the terminal has to be released or the process
-    // holds stdin open and never exits.
-    prompts.close();
+    const action = parsePlayerAction(line);
+    if (action === undefined) {
+      // An answer the program does not understand costs no card. Guessing on the player's behalf
+      // would spend one they never asked for.
+      process.stderr.write(ACTION_HELP);
+    } else {
+      const round = applyPlayerAction(turn, action);
+      if (round.status === "settled") {
+        return round.result;
+      }
+      turn = round;
+    }
+
+    // Either way the player is being asked again — after a bad answer with the same hand, after a
+    // good one with the card it earned them.
+    process.stderr.write(renderPlayerTurn(turn));
   }
+}
+
+/**
+ * F6: whether to deal again.
+ *
+ * End of input is "no" here, where `askUntilSettled` treats it as a failure, and the asymmetry is
+ * the point: a round abandoned half-played has no result to print, while a session that stops
+ * between rounds has printed every round it played. `printf 'stand\n' | blackjack` is a complete
+ * one-round session, not a truncated one.
+ */
+async function askAnotherRound(answers: Answers): Promise<boolean> {
+  process.stderr.write(ANOTHER_ROUND_PROMPT);
+  const line = await nextAnswer(answers);
+  return line !== undefined && parseAnotherRound(line);
+}
+
+/** The next line the player typed, or `undefined` at end of input. */
+async function nextAnswer(answers: Answers): Promise<string | undefined> {
+  const { value, done } = await answers.next();
+  return done === true ? undefined : value;
 }
 
 try {
