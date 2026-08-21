@@ -11,9 +11,9 @@
 // saying out loud: a `Participant` is a hand *in* a round — rebuilt on every hit, dead when the
 // round settles — while a `Seat` is a person *across* rounds. Two models with different lifetimes,
 // cross-referenced by identity rather than one embedding the other. Embedding it was considered:
-// `openTable` would have to invent a participant holding an empty hand and a score of 0 before a
-// card is dealt, and between rounds the field would hold the *previous* round's hand. This shape
-// cannot lie at any point in time.
+// `openTable` would have to invent a participant holding an empty `Hand` before a card is dealt,
+// and between rounds the field would hold the *previous* round's cards. This shape cannot lie at any
+// point in time.
 //
 // Pure, like `game.ts`. The rounds happen elsewhere; this only says what they were worth.
 

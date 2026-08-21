@@ -3,13 +3,14 @@
 // R15 fixes the shape — a winner line, a blank line, the dealer's line, the player's line — and A10
 // fixes its punctuation. Everything here is string assembly.
 //
-// No arithmetic. The scores printed are the ones `RoundResult` carries, computed once in `game.ts`
-// when the round was decided. Recomputing them here would create a second opinion about what a hand
-// is worth, and a printed total that disagrees with the decided winner is the exact bug that
-// arrangement exists to prevent.
+// No arithmetic, and since X4 no way to do any. The total printed beside a hand is the one the
+// `Hand` computed from those cards when it was built, so the printed total and the decided winner
+// cannot disagree — not because this module is disciplined about where it reads a score from, which
+// is what these four lines used to say, but because there is one score and it belongs to the cards.
 
-import { formatCard, type Card } from "./card.ts";
+import { formatCard } from "./card.ts";
 import { type Participant, type RoundResult, type SettledPlayer } from "./game.ts";
+import { type Hand } from "./hand.ts";
 import { type Seat } from "./table.ts";
 
 /**
@@ -26,12 +27,16 @@ const CARD_SEPARATOR = ",";
 /**
  * R14, A11: a hand as printed.
  *
- * Written with an explicit arrow rather than point-free `hand.map(formatCard)`: `map` passes the
+ * Written with an explicit arrow rather than point-free `cards.map(formatCard)`: `map` passes the
  * index and the array as further arguments, which `formatCard` happens to ignore. Relying on that
  * makes a reader check an arity to know the line is correct.
+ *
+ * Takes the `Hand` and reaches for `cards`, rather than taking the cards. The getter is the seam
+ * `hand.ts` argues for out loud — a hand's cards are public at a blackjack table, and what comes back
+ * is `readonly` all the way down, so this module can print them and do nothing else with them.
  */
-function formatHand(hand: readonly Card[]): string {
-  return hand.map((card) => formatCard(card)).join(CARD_SEPARATOR);
+function formatHand(hand: Hand): string {
+  return hand.cards.map((card) => formatCard(card)).join(CARD_SEPARATOR);
 }
 
 /**
@@ -56,7 +61,7 @@ function formatHand(hand: readonly Card[]): string {
  * things get in", and this one means "the compiler will tell me which one came".
  */
 function formatParticipant(participant: Participant | SettledPlayer): string {
-  const fields = [participant.name, String(participant.score), formatHand(participant.hand)];
+  const fields = [participant.name, String(participant.hand.score), formatHand(participant.hand)];
   if (isSettled(participant)) {
     fields.push(participant.outcome);
   }
@@ -114,10 +119,13 @@ const HIDDEN_SCORE = "?";
  * needs no assumption about the count.
  */
 function formatDealerUpcard(dealer: Participant): string {
-  const cards = dealer.hand.map((card, index) => (index === 0 ? formatCard(card) : HIDDEN_CARD));
+  const cards = dealer.hand.cards.map((card, index) =>
+    index === 0 ? formatCard(card) : HIDDEN_CARD,
+  );
 
-  // `dealer.score` is deliberately not read — `HIDDEN_SCORE` stands in its place, because printing the
-  // total would give the hole card away by subtraction. The one field of the argument left alone.
+  // `dealer.hand.score` is deliberately not read — `HIDDEN_SCORE` stands in its place, because
+  // printing the total would give the hole card away by subtraction. The one thing the argument
+  // offers that this line declines to take.
   return [dealer.name, HIDDEN_SCORE, cards.join(CARD_SEPARATOR)].join(FIELD_SEPARATOR);
 }
 
@@ -131,6 +139,10 @@ function formatDealerUpcard(dealer: Participant): string {
  * had to construct a `DeckCursor` to satisfy a field this module never reads, and a class with a
  * private field cannot be faked with an object literal. The coupling was always wrong; it only
  * became expensive when the cursor stopped being a record anyone could stand in for.
+ *
+ * X4 extends that to what is left: a `Participant` holds a `Hand`, which has a `#` field of its own,
+ * so the seats below cannot be faked either. That reads as a cost and is not one — what this
+ * formatter prints is a table, and a table with invented hands is not one.
  *
  * Narrowing the parameter rather than splitting it into three, which is the version this repo argued
  * itself out of once. Before F8 the obvious fix was two arguments, `(dealer, player)`. F8 made it
@@ -173,7 +185,8 @@ type LiveTable = {
  * their hands are public in blackjack, and a seat that vanished from the table between prompts would
  * read as a bug. Their lines go through the same `formatParticipant` the result does — the scores
  * printed are the ones `game.ts` computed, not a second opinion — while the dealer's goes through the
- * formatter above, which prints only the upcard.
+ * formatter above, which prints only the upcard. The totals on those lines are the hands' own, so
+ * a live table and a settled one cannot print a seat differently.
  *
  * F8 also puts a name in front of the prompt. With one player it was obvious who was being asked; with
  * four it is the only thing on the screen that says so.
@@ -231,8 +244,9 @@ export function renderResult(result: RoundResult): string {
  *
  * Leads with a blank line, so successive rounds do not run together on stdout.
  *
- * Still no arithmetic here. The chips arrive computed by `table.ts`, for the same reason the scores
- * arrive computed by `game.ts`.
+ * Still no arithmetic here. The chips arrive computed by `table.ts` — which is the same shape as the
+ * scores, arriving computed by the `Hand` they belong to, and for the same reason: the module that
+ * owns a number is the module that works it out.
  */
 export function renderStandings(seats: readonly Seat[]): string {
   const lines = seats.map((seat) => [seat.name, String(seat.chips)].join(FIELD_SEPARATOR));

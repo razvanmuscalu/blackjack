@@ -25,7 +25,7 @@ the further out the two impure modules sit, the more of the program is trivially
 | Module | Responsibility | Purity |
 |---|---|---|
 | `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
-| `src/hand.ts` | `score`, `isBlackjack`, `isBust` | pure |
+| `src/hand.ts` | `score`, `isBlackjack`, `isBust` — the `Hand` class that owns all three (X4) | pure |
 | `src/game.ts` | `playRound`, and the `Participant`/`RoundResult` types it produces | pure |
 | `src/render.ts` | `renderResult` | pure |
 | `src/cli.ts` | `parseArgs` | pure |
@@ -68,6 +68,15 @@ type RoundResult = { winner: string; dealer: Participant; player: Participant };
 derivable from the cards. That keeps `render.ts` free of arithmetic — it formats, and does nothing
 else. Two modules computing the same score independently is exactly how the printed total and the
 decided winner drift apart.
+
+**Reversed by X4 on `backlog-exploration`.** The reasoning above is unchanged and the mechanism is
+gone: a hand is a `Hand` (see `src/hand.ts`) that computes its own total in its constructor, so
+`Participant` is `{ name, hand }` and there is no derived field for anyone to keep in step. Worth
+being clear about why the original was right *here* and wrong *there*. On `main`, a plain record plus
+a `render.test.ts` asserting the printed total against the printed hand is a perfectly good way to
+hold two fields together — the guarantee lives in the suite. This branch deleted the suite, so the
+same guarantee has to live in the type or nowhere. The class is not better design in the abstract;
+it is what the branch's own constraint leaves.
 
 `Suit` and `Rank` resolve to string union types rather than enums. Unions are erasable, which
 `erasableSyntaxOnly` in `tsconfig.json` requires; TypeScript `enum` emits a runtime object and Node
@@ -268,9 +277,11 @@ T[]` is *shallow*: it freezes the array, not the cards in it. That is why `Card`
 
 The cost is that assignability runs one way — a `Card[]` is a `readonly Card[]`, never the reverse.
 Arrays built with `push` stay mutable locals and widen on the way out, which is the shape to expect
-throughout: mutable while a value is being built, frozen the moment it is handed on. `dealerPlays`
-is the only function that has to copy in order to get a mutable array back, and it was already
-copying for correctness.
+where it still applies: `parseDeck` in `card.ts`, at the schema boundary. It used to apply to hands
+too — `dealerPlays` was the one function that had to copy in order to get a mutable array back, and
+was already copying for correctness. X4 removed that: `Hand.add` returns the next hand, so the deal
+and the dealer's loop reassign a binding instead of pushing onto an array, and the copy is fused into
+the operation the way `DeckCursor.draw` already fused it into a draw.
 
 ## Testing strategy
 

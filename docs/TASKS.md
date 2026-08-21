@@ -24,11 +24,14 @@ So each task names the comments it is expected to retire. **A session that adds 
 deleting a comment has probably not earned it** — that is the honest finding to report, not a
 failure to hide. A reversal is a result.
 
-Backlog items get picked up on the way (F7, F9, F10), because a concept introduced with a functional
-excuse is easier to defend than one introduced to be shown. **X3 is the exception that qualifies
-that rule**: it was planned with F11 riding along, F11 was built and then reverted, and the type work
-it was meant to justify turned out to justify itself. A concept needs a reason; it does not need a
-feature.
+Backlog items get picked up on the way (F9, F10), because a concept introduced with a functional
+excuse is easier to defend than one introduced to be shown. **X3 and X4 are the exceptions that
+qualify that rule.** X3 was planned with F11 riding along, F11 was built and then reverted, and the
+type work it was meant to justify turned out to justify itself. X4 was offered F7's double-down on
+the same terms and declined it before building it, for the same reason. A concept needs a reason; it
+does not need a feature. Which leaves X5 as the only remaining task carrying backlog items, and
+there they are the point rather than the excuse — a `DeckSource` interface is what F9 and F10 are
+implemented *as*.
 
 ## Conditions of done, every task
 
@@ -52,7 +55,7 @@ found with `grep`.
 
 ```
 X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6
- ✅    ✅    ✅    ✅   model  edges  survey
+ ✅    ✅    ✅    ✅    ✅   edges  survey
 ```
 
 Strictly linear, and the order is load-bearing twice: X1's `readonly` is what makes X4's `Hand` a
@@ -346,48 +349,104 @@ advances the seat and that a surviving hit re-asks the same one.
 
 ---
 
-## X4 — A `Hand` class
+## X4 — A `Hand` class ✅ landed
 
 **Concept.** A second class after `DeckCursor`, following the same arc: private `#` fields, an
 immutable `add` returning a new instance, methods replacing free functions, nominal typing for free.
 
-**Scope.** `hand.ts` (becomes the class), `game.ts`, `render.ts`, `docs/BACKLOG.md`.
+**Scope.** `hand.ts` (became the class), `game.ts`, `render.ts`, plus comment repairs in `card.ts`
+and `table.ts`. No behaviour change — the runs below print what they printed before, byte for byte.
 
-**Why.** `Participant` carries `score` alongside the hand it derives from, and the comment explains
-that *"two modules scoring the same hand independently is how a printed total and a decided winner
-drift apart"*. That describes a rule every construction site has to remember. A class makes it
-unrepresentable.
+**What landed.**
 
-```ts
-class Hand {
-  #cards: readonly Card[];
-  readonly score: number;          // computed once, in the constructor
-  get cards(): readonly Card[]
-  add(card: Card): Hand            // a new Hand, exactly like DeckCursor.draw
-  isBust(): boolean
-  isBlackjack(): boolean
-}
-```
+- `Hand` in `hand.ts`: `#cards`, a `readonly score` computed in the constructor, a `cards` getter,
+  `add(card): Hand`, `isBust()`, `isBlackjack()`. `score` stayed a module-private free function the
+  constructor calls — F1's soft-ace loop moved unchanged, `Razvan comment:` and all — and is no
+  longer exported, which is the half that matters: there is nothing left that can score a hand
+  outside the hand.
+- `Participant` is `{ name, hand: Hand }`. The derived `score` field is gone.
+- `startRound` deals into `Hand`s rather than into `Card[]`s. There is no array of cards anywhere in
+  `game.ts` now except inside `DeckCursor`; a hand is a `Hand` from the moment it is empty.
+- `hit` is `active.hand.add(card)`; `dealerPlays` reassigns `let dealerHand` and copies nothing.
+- `render.ts` reads `hand.cards` to format and `hand.score` to print.
 
-**What changes.**
+**Comments retired.** Four, and the first one is the whole reason for the task:
 
-- `Participant` becomes `{ name, hand: Hand }`. The derived field disappears rather than being kept
-  in step by hand.
-- `hand.ts`'s three free functions become methods. `score`'s soft-ace loop (F1) moves unchanged,
-  including its note about the `for` loop being closer to the author's Go experience.
-- `render.ts` reads `hand.cards` to format.
+- `Participant.score`'s paragraph — *"derivable from `hand`, and carried anyway ... two modules
+  scoring the same hand independently is how a printed total and a decided winner drift apart"*.
+  A rule every construction site had to remember, and now a state that cannot be constructed.
+- `dealerPlays`'s five-line copy note — *"it has to start as a copy rather than adopt the hand it was
+  given, because the assignment only runs one way ... compulsory rather than remembered"*.
+- `hit`'s *"a new array rather than a `push`, which `readonly Card[]` now enforces instead of asking
+  for"*.
+- `render.ts`'s four-line module header — *"the scores printed are the ones `RoundResult` carries,
+  computed once in `game.ts` ... recomputing them here would create a second opinion"*.
 
-**The tension worth writing down.** Exposing `cards` partly defeats encapsulation. The defence: the
-class exists to stop the score and the cards disagreeing, not to hide the cards — a blackjack hand
-is public information at the table. If that defence does not convince in-session, say so.
+Plus five shortened where the change made half of them redundant: `startRound`'s
+mutable-arrays-widen paragraph, `turn`'s *"scored once rather than once per turn"*,
+`PlayerTurn.dealer`'s *"a scored `Participant`"*, `PlayerTurn.players`' *"the score is still computed
+in exactly one module"*, and `game.ts`'s header claim that `readonly` is what stops `hit` pushing
+onto a hand — a hand has no in-place operation to reach for at all now.
 
-**What it unlocks.** F7's split stops being invasive — a player holding *hands* rather than *a hand*
-is a list of `Hand`, once `Hand` is the unit. Record that against F7 in `BACKLOG.md` rather than
-building it. If the session runs short, **double-down** is the cheaper half of F7 and is available:
-one extra card, a doubled stake, no new hand list — and it is the first rule that reads a chip
-count, which `table.ts`'s header comment has been waiting for since F6.
+**The `cards` getter, which was the question this task was told to answer in-session.** X4 was
+planned with the warning that exposing `cards` *"partly defeats encapsulation"* and the instruction
+to say so if the defence did not convince. It convinces, but not for the reason the plan gave.
 
-**Depends on.** X3 (build `Hand` against the settled/live split, not before it).
+The plan's defence was *"a blackjack hand is public information at the table"*, which is true and is
+an argument about the domain, not about the type. The load-bearing half is narrower: the getter hands
+back a `readonly Card[]` of a deeply `readonly Card`, so there is no way through it to change what
+the score was computed from. The invariant the class exists for survives the getter completely
+intact. What is given up is only the ability to change how cards are stored later — a constraint that
+is real and, in a program where a hand is at most eleven cards, entirely theoretical. So: encapsulation
+of the *representation* is partly given up, encapsulation of the *invariant* is not, and it is only the
+second one the class was ever defending.
+
+**What it cost.**
+
+- **`add` recomputes.** Adding a card re-scores the whole hand, so dealing two cards scores a hand
+  three times instead of once. The alternative — carry a running total and an ace count so `add` is
+  O(1) — would put F1's demotion rule in two places, one an incremental restatement of the other,
+  which is precisely the class of bug `Hand` was built to remove. Recorded next to `add` rather than
+  fixed.
+- **The deal reassigns.** `player.hand = player.hand.add(card)` and `let dealerHand`, because a loop
+  cannot grow an immutable value without rebinding. Exactly the bill `let cursor` has been paying
+  since `DeckCursor` became immutable, and it reads the same way, which is the point: two immutable
+  values in one loop now behave identically instead of one being pushed onto and one reassigned.
+- **The prose bill: 170 comment lines added against 68 removed, on 58 lines of code added against
+  37.** About 102 net lines of prose on 21 net lines of code — a worse ratio than X3's, and for a
+  duller reason: X3's bill was a reversal to argue, while most of this one is simply that a new type
+  needs its argument written once, and `Hand`'s docstrings account for roughly sixty of those lines.
+  Comparable in density to `DeckCursor`, which is the class it is modelled on. One trim pass was made
+  where the same point appeared in two places. **X6 is still the place to look at the branch's total
+  prose with the whole thing in view.**
+
+**Double-down was declined, and that is a decision rather than a shortfall.** X4 offered it as the
+cheaper half of F7 if the session ran short. The session did not run short, and the argument against
+building it anyway is X3's about F11, applied to a task that had earned its own reason: `Hand` closes
+a real problem, so it needs no functional excuse, and attaching one is scope rather than
+justification. The thing double-down would genuinely have bought — the first rule in the game that
+reads a chip count, and therefore the first real test of `table.ts`'s *"no rule of blackjack reads a
+chip count"* — is recorded against F7 in `BACKLOG.md` and is a session's worth of design on its own.
+
+**Also recorded against F7.** `Hand` makes the split materially cheaper: a player holding *hands* is
+a `readonly Hand[]` once `Hand` is the unit, where before it meant a `readonly Card[][]` beside a
+list of totals kept in step by whoever built them. What is left of F7 is about the rules rather than
+about the shapes.
+
+**Verified rather than asserted.** Eight type-level claims compiled in a scratch file and confirmed
+to fail: `{ cards: [], score: 0 }` used as a `Hand` (the error names the missing `#cards`, which is
+the nominal typing being nominal), `push` and element assignment through `hand.cards`,
+`hand.cards[0].value = "2"`, `hand.score = 21`, `hand.push(card)`, a `Participant` literal carrying a
+`score`, and importing `score` from `hand.ts`. The four that should compile do, including
+`SettledPlayer` still being assignable to `Participant`.
+
+Behaviour was pinned before the change and diffed after: seven scripted sessions against a fixed deck
+on loopback — dealer natural, three seats hitting into busts, `A,A` scoring 12 and `A,J,K` scoring 21
+(F1), a push, two rounds (F6), a bad answer costing no card, and a hit that re-asks the same seat —
+byte-identical, plus A9's stderr and exit 1. All four of the acceptance runs below were then run
+against the live endpoint.
+
+**Depends on.** X3 (built against the settled/live split, not before it).
 
 ---
 

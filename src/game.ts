@@ -22,15 +22,18 @@
 //
 // Every type below is `readonly`, in every field and every array. That is the rule this file used to
 // state three times in prose — a function returns a new value rather than editing the one it was
-// given, because the caller is still holding it — and it is now a signature: `hit` cannot `push` onto
-// the hand it was handed, and `withOutcome` cannot assign into the participant it copies. Two things
-// it is not. `readonly` is erased before the code runs, so it constrains this codebase and not a
-// JavaScript caller reaching in from outside; and `Object.freeze`, the runtime version of the same
-// claim, is deliberately not used — every caller is in this repo, so the compiler is the right place
-// to catch this, and freezing would cost a call per allocation to defend against nobody.
+// given, because the caller is still holding it — and it is now a signature: `withOutcome` cannot
+// assign into the participant it copies, and since X4 a hand has no in-place operation to reach for
+// at all, because `Hand.add` returns the next hand the way `DeckCursor.draw` returns the next
+// position.
+//
+// Two things it is not. `readonly` is erased before the code runs, so it constrains this codebase
+// and not a JavaScript caller reaching in from outside; and `Object.freeze`, the runtime version of
+// the same claim, is deliberately not used — every caller is in this repo, so the compiler is the
+// right place to catch this, and freezing would cost a call per allocation to defend against nobody.
 
 import { type Card } from "./card.ts";
-import { isBlackjack, isBust, score } from "./hand.ts";
+import { Hand } from "./hand.ts";
 
 /** A12: the dealer's name, in both the participant line and as a winner. Not configurable. */
 const DEALER_NAME = "Dealer";
@@ -71,13 +74,15 @@ const CARDS_PER_HAND = 2;
  */
 export type Participant = {
   readonly name: string;
-  readonly hand: readonly Card[];
   /**
-   * The total. Derivable from `hand`, and carried anyway so `render.ts` formats without doing
-   * arithmetic — two modules scoring the same hand independently is how a printed total and a
-   * decided winner drift apart.
+   * The cards, and — since X4 — the total, because a `Hand` computes its own.
+   *
+   * A `score: number` used to sit beside this field, under a paragraph warning that *"two modules
+   * scoring the same hand independently is how a printed total and a decided winner drift apart"*.
+   * The reasoning was right; the mechanism was a convention every construction site had to remember.
+   * `Hand` makes the disagreement unrepresentable instead — the argument is in `hand.ts`.
    */
-  readonly score: number;
+  readonly hand: Hand;
 };
 
 /**
@@ -219,7 +224,7 @@ export type PlayerTurn = {
    * F8: every player at the table, in seat order — the order they were dealt and the order they act.
    *
    * `Participant`s, not names and hands, so `render.ts` formats a turn with the same code it formats a
-   * result, and the score is still computed in exactly one module.
+   * result.
    *
    * None of them can carry an `outcome` — no outcome exists until the dealer has stood — and since X3
    * that is enforced rather than asserted: a `Participant` has no such field to set. The sentence that
@@ -254,10 +259,9 @@ export type PlayerTurn = {
    * The dealer as they stand — R6 dealt them two cards, and R12 means they will not touch them until
    * every player is done.
    *
-   * A scored `Participant` even though the score is not printed until the round ends. The hand is here
-   * either way, so the total is derivable either way, and withholding it from the type would buy
-   * nothing: what keeps the hole card hidden is `render.ts` choosing not to print it, not this
-   * declaration declining to know it.
+   * A whole `Participant` even though half of it is not printed until the round ends. The cards are
+   * here either way, and a `Hand` knows its own total, so there is nothing this declaration could
+   * decline to know: what keeps the hole card hidden is `render.ts` choosing not to print it.
    */
   readonly dealer: Participant;
   /**
@@ -339,32 +343,34 @@ export function startRound(deck: readonly Card[], playerNames: readonly string[]
   // R6's two-then-two. F5 wrote this as four `draw` calls for two hands; with N players it has to be
   // a loop, and the loop says the rule out loud: the deal goes round the table, not down it.
   //
-  // Mutable arrays, on purpose and for the length of this function only. `push` needs a `Card[]`,
-  // and a `Card[]` widens to `readonly Card[]` on the way out — so the deal keeps its loop and
-  // everything downstream keeps the guarantee. That contrast is the shape to look for: mutable
-  // while a value is being built, frozen the moment it is handed to anyone else.
+  // Mutable bindings again, and the same bill for the same reason: `Hand.add` returns a new hand
+  // rather than growing the one it was given, so a loop that deals cards has to reassign. What used
+  // to stand here was the opposite trade — mutable `Card[]` locals that `push` and widen to
+  // `readonly Card[]` on the way out. That still happens in `card.ts`, at the schema boundary; it
+  // does not happen to a hand any more, because a hand is a `Hand` from the moment it is empty and
+  // there is no array here for anyone to be holding.
   //
   // Each hand is carried *with* the name it belongs to rather than in a parallel array read back by
   // seat index. Two lists zipped by position is the pairing `noUncheckedIndexedAccess` objects to —
-  // `playerHands[seat]` is a `Card[] | undefined` no matter how obviously the lists match — and the
+  // `playerHands[seat]` is a `Hand | undefined` no matter how obviously the lists match — and the
   // objection is worth taking rather than working around: the name and the cards were always one
   // thing, and putting them in one object says so and removes the lookup.
-  const playerHands: readonly { readonly name: string; readonly cards: Card[] }[] =
-    playerNames.map((name) => ({ name, cards: [] }));
-  const dealerHand: Card[] = [];
+  const playerHands: readonly { readonly name: string; hand: Hand }[] =
+    playerNames.map((name) => ({ name, hand: new Hand() }));
+  let dealerHand = new Hand();
   for (let round = 0; round < CARDS_PER_HAND; round += 1) {
     for (const player of playerHands) {
       const [card, afterPlayer] = cursor.draw();
-      player.cards.push(card);
+      player.hand = player.hand.add(card);
       cursor = afterPlayer;
     }
     const [dealerCard, afterDealer] = cursor.draw();
-    dealerHand.push(dealerCard);
+    dealerHand = dealerHand.add(dealerCard);
     cursor = afterDealer;
   }
 
   // Every hand is final as far as the deal is concerned, so all of them become participants here.
-  const players = playerHands.map(({ name, cards }) => participant(name, cards));
+  const players = playerHands.map(({ name, hand }) => participant(name, hand));
   const dealer = participant(DEALER_NAME, dealerHand);
 
   // R7, R8, A4: the dealer's blackjack ends the round before anybody is asked anything, and everyone
@@ -375,7 +381,7 @@ export function startRound(deck: readonly Card[], playerNames: readonly string[]
   // have to play. So it moved to `decideOutcome`, where it costs one line and no extra state. The
   // consequence, stated: a player dealt 21 is still asked hit-or-stand rather than being paid out on
   // the spot. Real blackjack never asks them (F11).
-  if (isBlackjack(dealerHand)) {
+  if (dealerHand.isBlackjack()) {
     return settle(dealer, allLose(players));
   }
 
@@ -413,19 +419,20 @@ export function applyPlayerAction(playerTurn: PlayerTurn, action: PlayerAction):
  * automatically, because whether to stop is the player's question and not the program's.
  */
 function hit(playerTurn: PlayerTurn): Round {
-  // A new array rather than a `push`, which `readonly Card[]` now enforces instead of asking for.
-  // The cursor needs no such line at all: drawing from one produces a new one rather than moving the
-  // old, so the copy that used to stand here is fused into the draw where it cannot be forgotten.
+  // Two values, and neither of them a copy anybody had to remember to make: drawing from a cursor
+  // produces the next cursor, and adding to a hand produces the next hand. Both leave the round the
+  // caller is still holding exactly as it was. This used to be a line of spread syntax under a note
+  // explaining why it was not a `push`.
   const [card, cursor] = playerTurn.cursor.draw();
   const active = activePlayer(playerTurn);
-  const hand = [...active.hand, card];
+  const hand = active.hand.add(card);
 
   // `with` rather than assigning into a copy: it returns a new array with one element replaced, which
   // is exactly the sentence, and it cannot accidentally edit the array the caller is still holding.
   const players = playerTurn.players.with(playerTurn.active, participant(active.name, hand));
 
   // The seat only advances on a bust. A player who survives is asked again, with the card they earned.
-  const next = isBust(hand) ? playerTurn.active + 1 : playerTurn.active;
+  const next = hand.isBust() ? playerTurn.active + 1 : playerTurn.active;
   return advance(players, next, playerTurn.dealer, cursor);
 }
 
@@ -512,26 +519,24 @@ function dealerPlays(
   dealerAtDeal: Participant,
   cursorAtTurn: DeckCursor,
 ): SettledRound {
-  // A mutable local again, because the loop below pushes — and it has to start as a *copy* rather
-  // than adopt the hand it was given, because the assignment only runs one way: a `Card[]` is a
-  // `readonly Card[]`, never the reverse. The copy was already here, for correctness; what changed
-  // is that it is now compulsory rather than remembered, which is the whole of what this task buys.
-  // The cursor needs no copy — it is reassigned as the dealer draws, and the one the turn is holding
-  // stays where it was.
+  // Two mutable bindings, and no copy. The hand the turn was holding is adopted as it stands rather
+  // than duplicated, because `add` cannot write to it — a paragraph used to stand here explaining
+  // that a `Card[]` had to be copied out of a `readonly Card[]` before the loop could `push` onto
+  // it, and that the copy was compulsory rather than remembered. There is nothing to copy and
+  // nothing to remember: both bindings below are reassigned to values the operations returned, and
+  // the round that produced them is untouched.
   let cursor = cursorAtTurn;
-  const dealerHand: Card[] = [...dealerAtDeal.hand];
+  let dealerHand = dealerAtDeal.hand;
 
   // A13: the condition is tested before drawing. A do-while would deal a card to a dealer who is
   // already standing — with a hand of 17 dealt outright, that is a card they never earned.
-  while (score(dealerHand) < DEALER_STANDS_AT) {
+  while (dealerHand.score < DEALER_STANDS_AT) {
     const [card, next] = cursor.draw();
-    dealerHand.push(card);
+    dealerHand = dealerHand.add(card);
     cursor = next;
   }
 
-  // The dealer's hand stops changing here, so this is where it becomes a participant. Every comparison
-  // below reads that total rather than scoring the same cards again. The players need no such line:
-  // each of them stopped drawing before the dealer started.
+  // The dealer's hand stops changing here, so this is where it becomes a participant.
   const dealer = participant(DEALER_NAME, dealerHand);
   return settle(
     dealer,
@@ -558,21 +563,21 @@ function dealerPlays(
  *   dead code with no way to test it.
  */
 function decideOutcome(player: Participant, dealer: Participant): Outcome {
-  if (isBust(player.hand)) {
+  if (player.hand.isBust()) {
     return "lose";
   }
-  if (isBlackjack(player.hand)) {
+  if (player.hand.isBlackjack()) {
     return "win";
   }
-  if (isBust(dealer.hand)) {
+  if (dealer.hand.isBust()) {
     return "win";
   }
 
   // Past both bust checks neither total is above 21, so a plain comparison decides it.
-  if (player.score > dealer.score) {
+  if (player.hand.score > dealer.hand.score) {
     return "win";
   }
-  if (player.score < dealer.score) {
+  if (player.hand.score < dealer.hand.score) {
     return "lose";
   }
   return "push";
@@ -592,10 +597,11 @@ function allLose(players: readonly Participant[]): readonly SettledPlayer[] {
 /**
  * A round waiting on a player.
  *
- * Takes participants already scored rather than building them from names and hands. That is the rule
- * the whole file follows: a hand becomes a `Participant` at the moment it stops changing, and travels
- * as one from there. It means a hand that many states share — the dealer's, and every player who is
- * not the active one — is scored once rather than once per turn of the round.
+ * Takes participants rather than names and hands, which is the rule the whole file follows: a hand
+ * becomes a `Participant` at the moment it stops changing, and travels as one from there. It used to
+ * be worth adding that this is what keeps a hand many states share — the dealer's, and every player
+ * who is not the active one — scored once rather than once per turn of the round. That is now a
+ * property of `Hand` rather than of this function's parameter list.
  *
  * The cursor is stored as given, and nothing has to be said about that any more. It used to need a
  * paragraph — why a defensive copy here would guard against nothing, and why that was a caller-side
@@ -623,8 +629,16 @@ function settle(dealer: Participant, players: readonly SettledPlayer[]): Settled
   return { status: "settled", result: { dealer, players } };
 }
 
-function participant(name: string, hand: readonly Card[]): Participant {
-  return { name, hand, score: score(hand) };
+/**
+ * A name and the hand in front of it.
+ *
+ * A return and nothing else, where it used to be a return plus a call to `score`. That call was the
+ * convention `Hand` retired: this was the one place a participant got built, so it was the one place
+ * the total could be got right — a guarantee resting on nobody building one any other way. Nothing
+ * rests on that now, because there is no total to get wrong.
+ */
+function participant(name: string, hand: Hand): Participant {
+  return { name, hand };
 }
 
 /**

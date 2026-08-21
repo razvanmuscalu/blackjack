@@ -30,10 +30,13 @@ export type Rank = z.infer<typeof RankSchema>;
  *
  * `Readonly<...>` around the inferred type rather than the bare `z.infer`, and that wrapper is the
  * deep half of this branch's immutability rule. `readonly Card[]` — the form every signature below
- * and in `hand.ts`, `game.ts` and `render.ts` uses — freezes the *array*: `hand[0] = otherCard`
- * stops compiling, while `hand[0].value = "A"` would not, because `readonly` on an array says
- * nothing about what is in it. One utility type applied once at the source closes that everywhere a
- * card travels, with no `Readonly<>` at a single call site.
+ * and in `hand.ts` and `game.ts` uses — freezes the *array*: `cards[0] = otherCard` stops compiling,
+ * while `cards[0].value = "A"` would not, because `readonly` on an array says nothing about what is
+ * in it. One utility type applied once at the source closes that everywhere a card travels, with no
+ * `Readonly<>` at a single call site.
+ *
+ * It is also what lets `Hand` in `hand.ts` hand its cards out through a getter without giving
+ * anything away: a `readonly Card[]` of a `Readonly<Card>` can be read and nothing else.
  */
 export type Card = Readonly<z.infer<typeof CardSchema>>;
 
@@ -41,7 +44,7 @@ export type Card = Readonly<z.infer<typeof CardSchema>>;
 //
 // One value per rank, and an Ace's is 11. That is the whole of what this table can say: whether an
 // Ace should count 1 instead is a question about the hand it sits in, not about the card, so F1's
-// demotion lives in `score()` in `hand.ts`. A card knows what it is worth; only a hand knows what it
+// demotion lives inside `Hand` in `hand.ts`. A card knows what it is worth; only a hand knows what it
 // is worth *here*.
 //
 // Typed as `Record<Rank, number>` rather than left to inference: the compiler then rejects this
@@ -70,7 +73,7 @@ const SUIT_LETTERS: Record<Suit, string> = {
   DIAMONDS: "D",
 };
 
-/** R5: what a card is worth on its own — an Ace at 11, before `score()` reconsiders it (F1). */
+/** R5: what a card is worth on its own — an Ace at 11, before a `Hand` reconsiders it (F1). */
 export function cardValue(card: Card): number {
   return RANK_VALUES[card.value];
 }

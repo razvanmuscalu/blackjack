@@ -107,6 +107,24 @@ The standard player actions the brief omits entirely.
 having *hands*, so `Participant`, `RoundResult`, the rendering format and every game test change
 together. Depends on F2, since these are choices and there is currently no way to make one.
 
+**X4 made the split cheaper, which is worth recording where the estimate is.** A hand is now a
+`Hand` — a class in `hand.ts` that owns its cards and its total — so a player holding *hands* is a
+`readonly Hand[]` and nothing else has to change shape. Before X4 that same sentence meant a
+`readonly Card[][]` beside a `number[]` of totals, kept in step by whoever built them; the phrase
+*"the most invasive of these"* was measuring that, not the rule. What is left is genuinely about the
+rules: which hand the round is waiting on (a second index beside `PlayerTurn.active`), one stake per
+hand rather than per seat, and a rendering format for a seat that occupies two lines.
+
+**Double-down was declined in X4, and the reason is not that it is hard.** It is the cheaper half of
+this item — one extra card, a doubled stake, the seat advances unconditionally — and X4 named it as
+available if the session ran short. It did not, and the argument against building it anyway is the
+one X3 reached about F11 below: `Hand` closes a problem of its own (a derived field kept in step by
+convention), so it needed no functional excuse, and attaching a feature to a change that already
+justifies itself is scope rather than justification. The thing double-down *would* have bought is
+still true and still waiting: it is the first rule in the game that reads a chip count, which is the
+moment `table.ts`'s *"no rule of blackjack reads a chip count, so `game.ts` does not learn about
+money"* has to be re-argued rather than restated. That is a session's worth of design on its own.
+
 ---
 
 ### F8 — More than two players
