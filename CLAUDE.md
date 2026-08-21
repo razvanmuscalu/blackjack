@@ -82,8 +82,12 @@ the code boring.
   boundary so the core is trivially testable. Same instinct as Java/Go, expressed in TS.
   Note there is no randomness to isolate — the deck arrives pre-shuffled from the endpoint, which
   is precisely why the whole game can be a pure function of it.
-- **`strict` stays on.** No `any`. No non-null assertion (`!`) without a comment saying why it
-  holds.
+- **`strict` stays on**, and on this branch `noUncheckedIndexedAccess` with it (X2), so `xs[i]` is
+  `T | undefined` and every bounds check has to be one the compiler can read. No `any`. No non-null
+  assertion (`!`) — there are none, and the flag is the reason: a `!` would put the invariant back in
+  prose, which is the opposite of what these tasks are for. Where an index genuinely cannot be out of
+  range, the check is written out and the branch throws, under `card.ts`'s phrase *"handled rather
+  than asserted"*.
 - Prefer a longer, obvious name over a short, clever one.
 
 ## Toolchain gotchas

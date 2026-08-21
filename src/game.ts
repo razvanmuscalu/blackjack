@@ -162,12 +162,19 @@ export class DeckCursor {
    * makes that safe rather than merely true today: nothing can write to the array, so copying 52
    * cards per draw would guard against a mutation the compiler already refuses. A draw allocates one
    * small object, which is what the discarded `copy()` allocated too.
+   *
+   * One check, not two. This used to compare `#drawn` against `#deck.length` and *then* index, which
+   * TypeScript cannot connect: the comparison narrows nothing, so under `noUncheckedIndexedAccess`
+   * the element still arrives as `Card | undefined` and the bounds test reads as a branch the
+   * compiler believes is dead. Taking the card first and testing *it* is the same rule expressed once
+   * — an index past the end is exactly what "the deck ran out" means.
    */
   draw(): [Card, DeckCursor] {
-    if (this.#drawn >= this.#deck.length) {
+    const card = this.#deck.at(this.#drawn);
+    if (card === undefined) {
       throw new DeckExhaustedError(this.#deck.length);
     }
-    return [this.#deck[this.#drawn], new DeckCursor(this.#deck, this.#drawn + 1)];
+    return [card, new DeckCursor(this.#deck, this.#drawn + 1)];
   }
 }
 
@@ -194,6 +201,22 @@ export type PlayerTurn = {
    * F8: which seat the round is waiting on. Always a valid index into `players` — a turn only exists
    * while somebody still has a decision to make, and `advance` settles the round instead of building
    * one when the index runs past the last seat.
+   *
+   * `noUncheckedIndexedAccess` does not believe that sentence, and cannot: `players[active]` is
+   * `Participant | undefined` however true it is. Two things follow, and X2 did the second.
+   *
+   * The first would be to delete the field — hold the `Participant` and the seats either side of it,
+   * so there is no index left to be wrong about. That works, and it was built and reverted: it turns
+   * one field into three and rewrites `hit`, `stand` and `advance` to pay for an invariant that has
+   * never actually been violated. The type this task is named for could not have helped either way —
+   * `NonEmptyArray` says the table has *a* seat, never that it has the one being asked for. The claim
+   * here was never about emptiness.
+   *
+   * The second is to spend the index in one place instead of three, which is `activePlayer` below.
+   * `hit` and `main.ts` call it rather than indexing; `advance` is the only constructor of a
+   * `PlayerTurn` and looks the seat up before building one, so the guarantee is made where it is true
+   * and checked where it is used. This comment is what is left, and it is now the documentation of one
+   * function rather than a promise made to every reader of the field.
    */
   readonly active: number;
   /**
@@ -289,12 +312,19 @@ export function startRound(deck: readonly Card[], playerNames: readonly string[]
   // and a `Card[]` widens to `readonly Card[]` on the way out — so the deal keeps its loop and
   // everything downstream keeps the guarantee. That contrast is the shape to look for: mutable
   // while a value is being built, frozen the moment it is handed to anyone else.
-  const playerHands: Card[][] = playerNames.map(() => []);
+  //
+  // Each hand is carried *with* the name it belongs to rather than in a parallel array read back by
+  // seat index. Two lists zipped by position is the pairing `noUncheckedIndexedAccess` objects to —
+  // `playerHands[seat]` is a `Card[] | undefined` no matter how obviously the lists match — and the
+  // objection is worth taking rather than working around: the name and the cards were always one
+  // thing, and putting them in one object says so and removes the lookup.
+  const playerHands: readonly { readonly name: string; readonly cards: Card[] }[] =
+    playerNames.map((name) => ({ name, cards: [] }));
   const dealerHand: Card[] = [];
   for (let round = 0; round < CARDS_PER_HAND; round += 1) {
-    for (const hand of playerHands) {
+    for (const player of playerHands) {
       const [card, afterPlayer] = cursor.draw();
-      hand.push(card);
+      player.cards.push(card);
       cursor = afterPlayer;
     }
     const [dealerCard, afterDealer] = cursor.draw();
@@ -303,7 +333,7 @@ export function startRound(deck: readonly Card[], playerNames: readonly string[]
   }
 
   // Every hand is final as far as the deal is concerned, so all of them become participants here.
-  const players = playerNames.map((name, seat) => participant(name, playerHands[seat]));
+  const players = playerHands.map(({ name, cards }) => participant(name, cards));
   const dealer = participant(DEALER_NAME, dealerHand);
 
   // R7, R8, A4: the dealer's blackjack ends the round before anybody is asked anything, and everyone
@@ -351,7 +381,7 @@ function hit(playerTurn: PlayerTurn): Round {
   // The cursor needs no such line at all: drawing from one produces a new one rather than moving the
   // old, so the copy that used to stand here is fused into the draw where it cannot be forgotten.
   const [card, cursor] = playerTurn.cursor.draw();
-  const active = playerTurn.players[playerTurn.active];
+  const active = activePlayer(playerTurn);
   const hand = [...active.hand, card];
 
   // `with` rather than assigning into a copy: it returns a new array with one element replaced, which
@@ -384,6 +414,17 @@ function stand(playerTurn: PlayerTurn): Round {
  * The one place that knows the table is played in seat order and that the dealer follows the last
  * seat. Both ways a player's turn can end — standing, and busting — go through here, so "who is asked
  * next" is answered once rather than twice.
+ *
+ * It is also the only place a `PlayerTurn` is built, which is what makes `PlayerTurn.active` a valid
+ * index: this function looks the seat up and hands the round to the dealer when there is nobody
+ * there, so no turn is ever constructed around an index past the last seat.
+ *
+ * `players.at(next)` rather than `next < players.length` and then indexing, which is the same
+ * correction `DeckCursor.draw` needed and for the same reason: TypeScript narrows nothing across a
+ * length comparison, so under `noUncheckedIndexedAccess` the element still arrives as
+ * `Participant | undefined` and the length test reads as a branch the compiler believes is dead. Ask
+ * for the seat, and let its absence *be* the end of the table. One check instead of two, and the
+ * `undefined` branch is a real case rather than an assertion.
  */
 function advance(
   players: readonly Participant[],
@@ -391,10 +432,31 @@ function advance(
   dealer: Participant,
   cursor: DeckCursor,
 ): Round {
-  if (next < players.length) {
-    return turn(players, next, dealer, cursor);
+  if (players.at(next) === undefined) {
+    return dealerPlays(players, dealer, cursor);
   }
-  return dealerPlays(players, dealer, cursor);
+  return turn(players, next, dealer, cursor);
+}
+
+/**
+ * F8: the seat a turn is waiting on.
+ *
+ * The one place `PlayerTurn.active` is spent. `hit` needs the hand being played and `main.ts` needs
+ * the name to prompt; both used to index `players` themselves, which meant the invariant on `active`
+ * was a promise made separately to each of them. It is made once here instead.
+ *
+ * *Handled rather than asserted*, which is `parseDeck`'s phrase for the same situation in `card.ts`:
+ * a failed Zod parse always carries an issue, and it checks anyway. The branch cannot be taken —
+ * `advance` is the only constructor of a `PlayerTurn` and it looks the seat up first — and it is
+ * written out rather than silenced with a `!`, because a `!` would put the reasoning back in prose
+ * and leave nothing behind if the reasoning ever stopped being true.
+ */
+export function activePlayer(playerTurn: PlayerTurn): Participant {
+  const player = playerTurn.players.at(playerTurn.active);
+  if (player === undefined) {
+    throw new Error(`no player at seat ${playerTurn.active}`);
+  }
+  return player;
 }
 
 /**

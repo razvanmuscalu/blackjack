@@ -105,10 +105,9 @@ function formatDealerUpcard(dealer: Participant): string {
  *
  * Narrowing the parameter rather than splitting it into three, which is the version this repo argued
  * itself out of once. Before F8 the obvious fix was two arguments, `(dealer, player)`. F8 made it
- * three, `(dealer, players, active)`, where two of the three have to agree about an index — not
- * obviously better than the object it replaced, so it was left alone. A named object holding exactly
- * the three fields is not three arguments: the index stays beside the list it indexes, and the
- * signature still refuses to ask for a round.
+ * three, `(dealer, players, active)`, which is not obviously better than the object it replaced, so
+ * it was left alone. A named object holding exactly the three fields is not three arguments: they
+ * arrive as one value with one name, and the signature still refuses to ask for a round.
  *
  * Not exported. Nothing needs to name it — a caller satisfies it by shape, which is what structural
  * typing is for — and an export with no importer is a guess about a caller that does not exist.
@@ -116,7 +115,25 @@ function formatDealerUpcard(dealer: Participant): string {
 type LiveTable = {
   readonly dealer: Participant;
   readonly players: readonly Participant[];
-  readonly active: number;
+  /**
+   * The seat being asked — the participant, not their position in `players`.
+   *
+   * This was `active: number`, and the four lines that used to stand at the bottom of
+   * `renderPlayerTurn` were an apology for it: `players[active]` cannot be `undefined` because
+   * `game.ts` never builds a turn past the last seat, *"a promise made by whoever built the table, not
+   * by this type"*, ending with the concession that no parameter shape could enforce it.
+   * `noUncheckedIndexedAccess` refuses to accept that promise, which is the useful part — the apology
+   * was true, and an invariant a formatter has to be told is one the formatter should not be asked to
+   * hold. Taking the value removes the lookup, the promise and the apology together.
+   *
+   * It is not free: which seat is active is now the caller's to say, and a caller could pass a
+   * participant who is not in `players` at all. That would print a prompt for somebody not at the
+   * table — visibly wrong, where an index out of range printed a crash. The trade is deliberate. The
+   * round still holds a seat *index*; what changed is where it is spent. `game.ts` resolves it in
+   * `activePlayer`, which is the one place that can, because it is the module that guarantees the
+   * index is good. A formatter cannot guarantee it and should not be asked to.
+   */
+  readonly active: Participant;
 };
 
 /**
@@ -140,12 +157,7 @@ export function renderPlayerTurn(table: LiveTable): string {
     ...table.players.map((player) => formatParticipant(player)),
   ];
 
-  // `active` always indexes a real seat — `game.ts` settles the round rather than building a turn once
-  // the last player is done — so this cannot be `undefined` at runtime. That is a promise made by
-  // whoever built the table, not by this type: a narrower parameter cannot enforce it, and the wider
-  // one could not either.
-  const active = table.players[table.active];
-  return `${lines.join("\n")}\n${active.name}, ${ACTION_PROMPT}`;
+  return `${lines.join("\n")}\n${table.active.name}, ${ACTION_PROMPT}`;
 }
 
 /**

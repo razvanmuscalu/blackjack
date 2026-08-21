@@ -49,7 +49,7 @@ found with `grep`.
 
 ```
 X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6
- ✅   └─ freeze ─┘   └─ model ─┘  edges  survey
+ ✅    ✅    ✅    └─ model ─┘  edges  survey
 ```
 
 Strictly linear, and the order is load-bearing twice: X1's `readonly` is what makes X4's `Hand` a
@@ -123,44 +123,103 @@ in a scratch file and confirmed to fail: `push` and element assignment on a `rea
 
 ---
 
-## X2 — `NonEmptyArray<T>` and `noUncheckedIndexedAccess`
+## X2 — `NonEmptyArray<T>` and `noUncheckedIndexedAccess` ✅ landed
 
-**Concept.** The first honest generic; tuple-with-rest types; and turning on the strictness flag
-that `strict` leaves off.
+**Concept.** The first honest generic; tuple-with-rest types; and turning on the strictness flag that
+`strict` leaves off.
 
-**Scope.** `tsconfig.json`, `cli.ts`, `game.ts`, `render.ts`, `table.ts`, `card.ts`. Possibly a new
-`src/types.ts`.
+**Scope.** `tsconfig.json`, and every module except `deck-source.ts`. A new `src/non-empty.ts`.
 
-**Why.** Three comments assert that an index is safe. `CommandLine.playerNames` says *"Never empty:
-no names means one player"*; `PlayerTurn.active` says *"Always a valid index into `players`"*; and
-`renderPlayerTurn` spends four lines explaining why `table.players[table.active]` cannot be
-`undefined`, ending with the concession that *"a narrower parameter cannot enforce it, and the wider
-one could not either"*. `parseArgs` already documents that `noUncheckedIndexedAccess` *"is not part
-of `strict` and is not on"* and works around it with `.at()`.
+**What landed.**
 
-**What changes.**
+- `noUncheckedIndexedAccess` is on, with the reason on the flag itself.
+- `type NonEmptyArray<T> = readonly [T, ...T[]]` and `mapNonEmpty<T, U>` in `src/non-empty.ts`,
+  applied along `parseArgs` → `openTable` → `settleBets` → `tableIsOpen`.
+- `game.ts` gains `activePlayer(playerTurn)`, the one place `PlayerTurn.active` is spent. `hit` and
+  `main.ts` call it instead of indexing `players` themselves.
+- `LiveTable.active` is a `Participant`, as the plan recommended.
+- `startRound` no longer builds `playerHands` as a parallel array read back by seat index; each hand
+  is carried with the name it belongs to.
 
-- `type NonEmptyArray<T> = readonly [T, ...T[]]`, applied to `CommandLine.playerNames` and
-  `PlayerTurn.players`. Put it in a new `src/types.ts` only if a second module needs it; `cli.ts` is
-  fine while it is sole owner.
-- Turn on `noUncheckedIndexedAccess` in `tsconfig.json` and fix the fallout **honestly** — no `!`,
-  no casts.
+**Comments retired.** `CommandLine.playerNames`'s *"Never empty: no names means one player"*;
+`parseArgs`'s paragraph on using `.at()` because the flag *"is not part of `strict` and is not on"*,
+and the length test it went with; and `renderPlayerTurn`'s four-line apology ending in *"a narrower
+parameter cannot enforce it, and the wider one could not either"*.
 
-**The three frictions, which are the point of the session.**
+`PlayerTurn.active`'s *"Always a valid index into `players`"* **stays**, and that is the honest
+result of this session (see below). It is now the docstring of one function rather than a promise
+made to every reader of the field.
 
-1. `DeckCursor.draw` checks the bound and then indexes; TypeScript does not narrow across that. The
-   fix is better code rather than a cast: read with `.at()`, and throw `DeckExhaustedError` when it
-   comes back `undefined`. One check instead of two.
-2. `.map()` over a `NonEmptyArray` returns a plain array, so non-emptiness is lost at
-   `openTable(playerNames)` and at `playerNames.map(() => [])`. Either accept that at the boundary
-   and say why, or write `mapNonEmpty<T, U>(xs: NonEmptyArray<T>, f: (t: T) => U): NonEmptyArray<U>`
-   — a second generic, and a real one.
-3. `render.ts`'s active-player index. **Recommended:** `LiveTable` carries `active: Participant`
-   rather than `active: number`. The index goes, the invariant goes, and the four-line comment goes
-   with them. `renderPlayerTurn`'s caller in `main.ts` does the lookup instead, where the round is.
+**The reversal, which is the finding.** The plan put `NonEmptyArray` on `PlayerTurn.players`. It does
+not belong there, and trying it is what showed why: **a non-empty type says the list has *a* element,
+never that it has the one you are about to ask for.** `players[active]` is `Participant | undefined`
+for a computed `active` whatever the list type promises. The invariant on that field was never about
+emptiness — it was about an index — so no version of this task's headline type could have retired it.
 
-**Watch for.** `Record<Rank, number>` lookups are unaffected — the flag targets index signatures,
-not exhaustive key maps. Note it, or a reviewer will ask.
+The version that *would* have retired it was built and then reverted: hold the active `Participant`
+and the seats either side of it, so no index exists to be wrong about. It works, and it costs one
+field becoming three plus rewrites of `hit`, `stand` and `advance`, to close a hole nothing has ever
+fallen into. Reverted deliberately, and worth being clear about which argument won — not *"the
+compiler was wrong"* but *"this invariant is cheap to keep and expensive to encode, and X3 rewrites
+this type anyway"*. `activePlayer` is what came out instead: the index is spent once, in the module
+that guarantees it, rather than separately at each of three read sites. That is a smaller win than
+deleting it and a real one.
+
+The same test decides where `NonEmptyArray` *did* earn its place. Not "would this list be odd if it
+were empty", but "would an empty list be **wrong**":
+
+- `tableIsOpen([])` is `true`, because `every` on an empty array is. A session with nobody at it would
+  deal rounds nobody plays for as long as the answers held out. That is a real bug, `parseArgs` is
+  what prevents it, and the type is what carries the guarantee the four calls in between.
+- `startRound(deck, [])` settles correctly — `advance` finds nobody at seat 0 and the dealer plays. So
+  `startRound` still takes `readonly string[]`. Threading the type through it would have been
+  decoration, and the whole point of the branch is to tell the two apart.
+
+**The three frictions.**
+
+1. As planned, and it turned out to be a shape worth reusing. `DeckCursor.draw` compared `#drawn`
+   against `#deck.length` and then indexed; TypeScript connects nothing across that, so the bounds
+   test read as a dead branch. Taking the card with `.at()` and testing *it* is one check instead of
+   two. `advance` now does the same thing — `players.at(next) === undefined` *is* "every seat has
+   played, so the dealer does". Both replace *check the bound, then index* with *index, then check
+   what came back*, and in both the `undefined` branch was a case the code already had a name for.
+2. `mapNonEmpty` was written, and is a real generic rather than a demonstration: two type parameters,
+   no constraints, and it never looks at an element. Two call sites (`openTable`, `settleBets`), and
+   without it the guarantee would be lost at the first `map` — one call short of `tableIsOpen`, the
+   function that needs it. A third `map` was deleted instead of converted, in `startRound`.
+3. As recommended, with one correction. The plan had `renderPlayerTurn`'s caller in `main.ts` doing
+   the lookup — but the flag rejects that lookup wherever it happens, so there is nowhere to move it
+   *to*. It moved into `game.ts` instead, which is the only module that can justify it.
+
+**`Record` was unaffected, as predicted.** `RANK_VALUES[card.value]` and `SUIT_LETTERS[card.suit]` are
+still `number` and `string`. `Record<Rank, number>` over a union of literals is a mapped type with
+named keys, not an index signature, and the flag targets index signatures.
+
+**What it cost.**
+
+- One unreachable branch, in `activePlayer`. Written out rather than silenced with a `!`, and it
+  follows a convention `card.ts` already set — `parseDeck` checks for a Zod issue that always exists,
+  under the comment *"Handled rather than asserted"*. Whether one such branch is a better price than
+  the three fields that would have removed it is the judgement this session made, and it is arguable
+  in both directions.
+- `settleBets` pairs seats to players by index, and that pairing was always a caller-side invariant
+  the comment admitted the compiler did not keep. `.at()` makes it visible: the missing player is
+  handed to `payout`, which already accepts `undefined` and pays nothing. X3 closes both when
+  `outcome` stops being optional.
+- `src/` gained prose rather than losing it. Three comments went and the flag's own rationale,
+  `non-empty.ts`'s two docstrings and `activePlayer`'s came in. X1's test — *"a session that adds a
+  construct without deleting a comment has probably not earned it"* — is passed on the letter and
+  roughly level on the balance.
+
+**Verified rather than asserted.** Each claim above was compiled in a scratch file and confirmed:
+`openTable([])`, `tableIsOpen([])` and `openTable(aPlainStringArray)` all fail; `xs[0]` is a `string`
+while `xs[i]` is `string | undefined`; `xs.map(...)` does not satisfy `NonEmptyArray` while
+`mapNonEmpty(xs, ...)` does; and `xs.pop` does not exist. All four acceptance runs print correct
+rounds, with seat order and the bust-advances-the-seat rule intact.
+
+**Left for X3.** `PlayerTurn` is rewritten there anyway, for F11's per-seat state. The index question
+is worth reopening once a seat records *how* it finished — if `advance` has to skip seats that are not
+`"playing"`, walking the table rather than indexing it may pay for itself on its own terms.
 
 **Depends on.** X1 (the `readonly` in `NonEmptyArray<T>` presumes it).
 

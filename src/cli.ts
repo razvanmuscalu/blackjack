@@ -9,6 +9,7 @@
 // (R2, A3) are provable without spawning anything.
 
 import { type PlayerAction } from "./game.ts";
+import { type NonEmptyArray } from "./non-empty.ts";
 
 /** R2: the deck the brief names when the command line does not. */
 const DEFAULT_DECK_URL = "https://sandbox.getunleash.io/blackjack/shuffle";
@@ -20,10 +21,14 @@ const DEFAULT_PLAYER_NAME = "Razvan";
 export type CommandLine = {
   readonly deckUrl: string;
   /**
-   * F8: seats, in the order they were typed — and so the order they are dealt and play. Never empty:
-   * no names means one player, `DEFAULT_PLAYER_NAME` (A3).
+   * F8: seats, in the order they were typed — and so the order they are dealt and play.
+   *
+   * `NonEmptyArray` rather than a comment saying it is never empty. A3's default is a table of *one*,
+   * not a table of none, and `table.ts` rests on that: `tableIsOpen([])` is vacuously true, so a
+   * session with nobody at it would deal empty rounds for ever. The guarantee is made here and now
+   * travels as a type all the way to the seat that depends on it.
    */
-  readonly playerNames: readonly string[];
+  readonly playerNames: NonEmptyArray<string>;
 };
 
 /**
@@ -46,21 +51,24 @@ export type CommandLine = {
  * deck. A `new URL()` guard here would be a second place that can reject the same input.
  */
 export function parseArgs(argv: readonly string[]): CommandLine {
-  // `.at()` rather than `argv[0]`: `noUncheckedIndexedAccess` is not part of `strict` and is not on,
-  // so `argv[0]` is typed `string` while being `undefined` at runtime — the `??` below would be a
-  // branch the compiler believes is dead. `.at()` is typed `string | undefined` and tells the truth.
-  const deckUrl = argv.at(0);
-  const playerNames = argv.slice(1);
+  // One destructure in place of `argv.at(0)` and `argv.slice(1)`, and it is what lets this function
+  // return a `NonEmptyArray` without asserting anything. `noUncheckedIndexedAccess` types each name
+  // here as `string | undefined`, so the `undefined` test below is a real narrowing rather than a
+  // length check the compiler cannot read — and past it, `[firstPlayerName, ...otherPlayerNames]` is
+  // a tuple with a head, which is exactly what `NonEmptyArray<string>` is.
+  const [deckUrl, firstPlayerName, ...otherPlayerNames] = argv;
 
   // `??` rather than `||`: absence takes the default, but an explicitly supplied empty string is a
   // value the caller chose, and silently replacing it would hide their mistake rather than show it.
   //
-  // The names need the length test instead, because absence there is an empty array rather than an
-  // `undefined` — and A3's default is a table of one, not a table of none. A round with no players is
-  // a thing this program can technically play, and nothing would print but the dealer's line.
+  // The names are tested for `undefined` rather than defaulted the same way, because a missing name
+  // has to produce a *list* of one rather than a value of one.
   return {
     deckUrl: deckUrl ?? DEFAULT_DECK_URL,
-    playerNames: playerNames.length > 0 ? playerNames : [DEFAULT_PLAYER_NAME],
+    playerNames:
+      firstPlayerName === undefined
+        ? [DEFAULT_PLAYER_NAME]
+        : [firstPlayerName, ...otherPlayerNames],
   };
 }
 

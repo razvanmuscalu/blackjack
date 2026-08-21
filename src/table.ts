@@ -18,6 +18,7 @@
 // Pure, like `game.ts`. The rounds happen elsewhere; this only says what they were worth.
 
 import { type Outcome, type RoundResult } from "./game.ts";
+import { mapNonEmpty, type NonEmptyArray } from "./non-empty.ts";
 
 /**
  * F6: what every seat risks, every round.
@@ -43,9 +44,15 @@ export type Seat = {
   readonly chips: number;
 };
 
-/** F6: the table as it opens, in the seat order the command line gave. */
-export function openTable(playerNames: readonly string[]): readonly Seat[] {
-  return playerNames.map((name) => ({ name, chips: STARTING_CHIPS }));
+/**
+ * F6: the table as it opens, in the seat order the command line gave.
+ *
+ * `NonEmptyArray` in and out, and `tableIsOpen` below is the reason. `mapNonEmpty` rather than the
+ * ordinary `map`, which returns a plain array and would drop the guarantee one call short of the
+ * function that needs it.
+ */
+export function openTable(playerNames: NonEmptyArray<string>): NonEmptyArray<Seat> {
+  return mapNonEmpty(playerNames, (name) => ({ name, chips: STARTING_CHIPS }));
 }
 
 /**
@@ -57,13 +64,20 @@ export function openTable(playerNames: readonly string[]): readonly Seat[] {
  * Keying by name is the change to make the first time seats can be filtered or reordered, which is
  * exactly what dropping broke seats or F9's deck management would introduce.
  *
+ * `noUncheckedIndexedAccess` makes that last sentence visible instead of merely written down:
+ * `result.players.at(index)` is a `Participant | undefined`, so the pairing that "holds" now has to
+ * say what it does when it does not. It hands `undefined` to `payout`, which already accepts one and
+ * pays nothing for it. That is the honest reading — a seat with no player opposite it is the same
+ * failure as a player with no outcome, and both are rules bugs rather than reasons to move chips.
+ * X3 removes the optional outcome and this branch closes with it.
+ *
  * A new array rather than an update in place, which `readonly Seat[]` now enforces rather than asks
  * for: `seat.chips += payout(...)` does not compile.
  */
-export function settleBets(seats: readonly Seat[], result: RoundResult): readonly Seat[] {
-  return seats.map((seat, index) => ({
+export function settleBets(seats: NonEmptyArray<Seat>, result: RoundResult): NonEmptyArray<Seat> {
+  return mapNonEmpty(seats, (seat, index) => ({
     name: seat.name,
-    chips: seat.chips + payout(result.players[index].outcome),
+    chips: seat.chips + payout(result.players.at(index)?.outcome),
   }));
 }
 
@@ -77,8 +91,10 @@ export function settleBets(seats: readonly Seat[], result: RoundResult): readonl
  * The `undefined` case is the bill for `Participant.outcome` being optional (`game.ts`), presented
  * in a new module. A settled round has an outcome for every seat — `dealerPlays` and the dealer's
  * blackjack are the only two ways to build one, and both fill the field — but the type does not say
- * so, so this branch exists and can never be taken. Zero rather than a throw: a missing outcome is a
- * bug in the rules, and taking chips off a player is a worse way to report one than leaving them be.
+ * so. It absorbs a second absence since X2: `settleBets` now reaches for its player with `.at()`, so
+ * a seat with no player opposite it arrives here too. Neither can happen; both would be bugs in the
+ * rules, and zero is the right answer to a bug of that kind. Taking chips off a player is a worse way
+ * to report one than leaving them be.
  */
 function payout(outcome: Outcome | undefined): number {
   switch (outcome) {
@@ -101,7 +117,13 @@ function payout(outcome: Outcome | undefined): number {
  * `startRound` receiving a filtered list of names while `settleBets` still has to find the full
  * seats behind them — the point at which the index pairing above stops being free. With a table of
  * one, the default, the two rules are identical.
+ *
+ * `NonEmptyArray` here is the reason the type exists at all, and it guards a real bug rather than a
+ * hypothetical one. `every` on an empty array is `true`, so an empty table is always open: a session
+ * with nobody at it would deal rounds nobody plays, print the dealer's line and ask "another round?"
+ * for as long as the answers held out. `parseArgs` is what makes that impossible, and this signature
+ * is where it is finally spent.
  */
-export function tableIsOpen(seats: readonly Seat[]): boolean {
+export function tableIsOpen(seats: NonEmptyArray<Seat>): boolean {
   return seats.every((seat) => seat.chips >= STAKE);
 }

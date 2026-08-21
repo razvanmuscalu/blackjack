@@ -23,9 +23,16 @@
 import { createInterface } from "node:readline/promises";
 
 import { fetchDeck } from "./deck-source.ts";
-import { applyPlayerAction, startRound, type PlayerTurn, type RoundResult } from "./game.ts";
+import {
+  activePlayer,
+  applyPlayerAction,
+  startRound,
+  type PlayerTurn,
+  type RoundResult,
+} from "./game.ts";
 import { parseAnotherRound, parseArgs, parsePlayerAction } from "./cli.ts";
 import { renderPlayerTurn, renderResult, renderStandings } from "./render.ts";
+import { type NonEmptyArray } from "./non-empty.ts";
 import { openTable, settleBets, tableIsOpen, type Seat } from "./table.ts";
 
 /** F2: what to say when the answer was neither "hit" nor "stand". */
@@ -81,9 +88,9 @@ async function main(): Promise<void> {
  */
 async function playRound(
   deckUrl: string,
-  seats: readonly Seat[],
+  seats: NonEmptyArray<Seat>,
   answers: Answers,
-): Promise<readonly Seat[]> {
+): Promise<NonEmptyArray<Seat>> {
   const deck = await fetchDeck(deckUrl);
   const round = startRound(deck, seats.map((seat) => seat.name));
   const result = round.status === "settled" ? round.result : await askUntilSettled(round, answers);
@@ -112,7 +119,7 @@ async function playRound(
  */
 async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promise<RoundResult> {
   let turn = playerTurn;
-  process.stderr.write(renderPlayerTurn(turn));
+  process.stderr.write(showTable(turn));
 
   for (;;) {
     const line = await nextAnswer(answers);
@@ -135,8 +142,27 @@ async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promis
 
     // Either way the player is being asked again — after a bad answer with the same hand, after a
     // good one with the card it earned them.
-    process.stderr.write(renderPlayerTurn(turn));
+    process.stderr.write(showTable(turn));
   }
+}
+
+/**
+ * F2, F8: the round as `render.ts` wants to see it.
+ *
+ * Three fields out of a `PlayerTurn`, and the reason this is a function rather than the turn itself
+ * being passed is `render.ts`'s: a formatter should not have to take a round to print a table.
+ *
+ * The seat is resolved here, by `game.ts`, rather than by the formatter indexing `players` itself.
+ * That is the whole of what X2 moved: which seat is active is a fact about the round, so the round's
+ * module answers it, and `render.ts` is handed a participant it can print without knowing how it was
+ * found.
+ */
+function showTable(playerTurn: PlayerTurn): string {
+  return renderPlayerTurn({
+    dealer: playerTurn.dealer,
+    players: playerTurn.players,
+    active: activePlayer(playerTurn),
+  });
 }
 
 /**

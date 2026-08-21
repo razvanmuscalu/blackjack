@@ -29,10 +29,12 @@ the further out the two impure modules sit, the more of the program is trivially
 | `src/game.ts` | `playRound`, and the `Participant`/`RoundResult` types it produces | pure |
 | `src/render.ts` | `renderResult` | pure |
 | `src/cli.ts` | `parseArgs` | pure |
+| `src/table.ts` | `Seat`, `openTable`, `settleBets`, `tableIsOpen` — chips across rounds (F6) | pure |
+| `src/non-empty.ts` | `NonEmptyArray<T>`, `mapNonEmpty` (X2) | pure |
 | `src/deck-source.ts` | `fetchDeck` — the one network call | **I/O** |
 | `src/main.ts` | wiring, stderr, exit codes | **I/O** |
 
-Five of seven modules are pure. Data flows one way and never loops back:
+Seven of nine modules are pure. Data flows one way and never loops back:
 
 ```
 argv → parseArgs → fetchDeck → parseDeck → playRound → renderResult → stdout
@@ -177,6 +179,14 @@ function that constructs them rather than in a shared `types.ts`. `render.ts` an
 them from there, which is the honest direction of the dependency: they consume a round's result, and
 nothing else in the program produces one. A types module would add a file that owns no behaviour and
 that every other module has to depend on.
+
+`src/non-empty.ts` (X2, on `backlog-exploration`) is not that file, and the difference is the test
+this decision was really making. It owns behaviour — `mapNonEmpty` is the only way to get a
+`NonEmptyArray` through a `map` — and it is named for the one concept it holds rather than for being
+a place to put things. Two modules need it, `cli.ts` and `table.ts`, and neither is its natural owner:
+`cli.ts` makes the guarantee and `table.ts` spends it. A shared module is the right answer when the
+alternative is one of two peers importing from the other in the wrong direction; it is the wrong
+answer when it exists so that types can be somewhere.
 
 **The dealer's loop has one condition, not two.** R13 gives the dealer two ways to stop — strictly
 ahead of the player, or bust — and the code tests only the first:

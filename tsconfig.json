@@ -7,6 +7,12 @@
     "types": ["node"],
 
     "strict": true,
+    // Not part of `strict`, and on deliberately: without it `xs[i]` is typed as if the element were
+    // always there, so every bounds check reads as a branch the compiler believes is dead. With it,
+    // an index into an array or a computed index into a tuple is `T | undefined` and has to be
+    // handled. Exhaustive key maps are unaffected — `Record<Rank, number>` has named keys rather
+    // than an index signature, so `RANK_VALUES[card.value]` is still a `number`.
+    "noUncheckedIndexedAccess": true,
     "skipLibCheck": true,
 
     // Node runs the .ts files directly, so tsc is only a type checker here.
