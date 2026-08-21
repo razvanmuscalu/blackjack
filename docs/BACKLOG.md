@@ -160,6 +160,34 @@ skip the ones that are not: `players` becomes something like `{ participant, sta
 exists for exactly one rule, which is the argument against it and the reason this is written down
 rather than built.
 
+**Built once, in X3, and taken back out.** The prediction above was accurate, which is most of why it
+came out again. `PlayerState = "playing" | "natural" | "done"` on a `LivePlayer = Participant &
+{ state }`; `advance` finding the next `"playing"` seat with `findIndex` instead of stepping to the
+next index; `hit` and `stand` both recording the state of the seat that acted. It worked — a natural
+was skipped, a table of all naturals settled with no prompt at all, and busting still advanced the
+seat — and it was reverted anyway, for two reasons worth separating:
+
+- **It was not needed to justify the work it was attached to.** X3 paired it with the settled/live
+  type split as *"the functional excuse"*. The split turned out not to need one: `payout`'s
+  unreachable `case undefined` and `formatParticipant`'s missing-column failure mode are functional
+  problems of their own, and `SettledPlayer` closes both. An excuse borrowed for a type that already
+  had its own is not an excuse, it is scope.
+- **It was where the reading cost was.** `advance` went from `players.at(next) === undefined` to
+  `findIndex((player, index) => index >= from && player.state === "playing")`, `stand` stopped being
+  the function that copies nothing, and a third state existed that only one call site could tell apart
+  from the second. Three real costs, for one rule.
+
+**Two things the spike established, worth keeping.** Both are about *where* the rule can be enforced,
+and neither was obvious before writing it:
+
+- `"natural"` can only ever be set at the deal. R7's blackjack is 21 from *exactly* two cards, so a
+  hand that has been hit can never become one — which means `hit` needs no blackjack check, and the
+  state, if it returns, has exactly one writer.
+- The deal needs no *bust* check either, because no two-card hand can bust — but **only because F1
+  landed first**. Under A1 read literally, an Ace is always 11, `A,A` is 22, and a player busts on the
+  initial deal; against that scoring rule this item would need a `"done"`-at-the-deal case too. F1 is
+  an unstated prerequisite, and it is stated now.
+
 **The visible cost of not having it.** A player dealt `CA,S10` is still asked, and can still hit. F1's
 soft ace means they do not even bust for it — the Ace drops to 1 and 21 becomes 12. A round where
-somebody threw away a natural is a round this program allowed.
+somebody threw away a natural is a round this program allows.

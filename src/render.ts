@@ -9,7 +9,7 @@
 // arrangement exists to prevent.
 
 import { formatCard, type Card } from "./card.ts";
-import { type Participant, type RoundResult } from "./game.ts";
+import { type Participant, type RoundResult, type SettledPlayer } from "./game.ts";
 import { type Seat } from "./table.ts";
 
 /**
@@ -41,20 +41,49 @@ function formatHand(hand: readonly Card[]): string {
  * own example does.
  *
  * The fourth field is F8's, and it is conditional on *data* rather than on which function the caller
- * chose. That is the whole of what merging `PlayerResult` into `Participant` changed here: this is now
- * the only participant formatter, printing three fields for anyone without an outcome — the dealer, and
- * every player mid-round — and four for a settled player.
+ * chose: this is the only participant formatter, printing three fields for anyone without an outcome —
+ * the dealer, and every player mid-round — and four for a settled player.
  *
- * The failure mode that buys, stated: a settled player whose `outcome` was never set prints a
- * three-field line, so a bug in `game.ts` shows up as a *missing column* rather than as a wrong value or
- * a compile error. Cheap to print, quiet to break.
+ * The comment that stood here named the price of that: a settled player whose `outcome` was never set
+ * printed a three-field line, so *"a bug in `game.ts` shows up as a missing column rather than as a
+ * wrong value or a compile error"*. X3 removes the bug rather than the symptom. `RoundResult.players`
+ * is a `SettledPlayer[]` and `outcome` is required, so there is no such player to print.
+ *
+ * The union in the signature accepts nothing new — `SettledPlayer` is `Participant &` an outcome, so it
+ * was always assignable to `Participant` and every caller compiled before. It is not there to widen the
+ * door; it is there so the *body* can narrow, which a lone `Participant` gives it no grounds to do.
+ * That is worth saying because the two are easy to confuse: a union parameter usually means "more
+ * things get in", and this one means "the compiler will tell me which one came".
  */
-function formatParticipant(participant: Participant): string {
+function formatParticipant(participant: Participant | SettledPlayer): string {
   const fields = [participant.name, String(participant.score), formatHand(participant.hand)];
-  if (participant.outcome !== undefined) {
+  if (isSettled(participant)) {
     fields.push(participant.outcome);
   }
   return fields.join(FIELD_SEPARATOR);
+}
+
+/**
+ * Whether this participant's round is over, and therefore whether there is a fourth field to print.
+ *
+ * `participant is SettledPlayer` — a type predicate, and the reason it is one is what it replaces.
+ * `outcome !== undefined` used to be a test on a value; this is a test on which *kind* of participant
+ * arrived, and after it the compiler knows the answer too.
+ *
+ * Both ways of asking were written before this one was kept. The alternative is to inline the body:
+ * `if ("outcome" in participant)` narrows the union just as well, in one line, with no helper. Two
+ * things decided it. The predicate names the domain concept rather than the mechanism — *is this
+ * settled* is the question the caller is asking, `in` is how it happens to be answered — and it puts
+ * the link between "has an outcome" and "is settled" in one place, so if a settled player ever grows a
+ * second distinguishing field, only this line knows.
+ *
+ * The cost, and it is the honest one: `in` is a check the compiler performs, while a predicate is a
+ * claim the compiler *believes*. Nothing verifies that the body of this function agrees with its
+ * return type — `return true` would compile and would be a lie. That trust is only as good as the body
+ * being short enough to read at a glance, which is why the body is the `in` check and nothing else.
+ */
+function isSettled(participant: Participant | SettledPlayer): participant is SettledPlayer {
+  return "outcome" in participant;
 }
 
 /** F2: the question put to the player, once the table has been shown. */

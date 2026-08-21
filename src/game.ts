@@ -41,7 +41,34 @@ const DEALER_STANDS_AT = 17;
 /** R6: everyone is dealt two cards before anybody decides anything. */
 const CARDS_PER_HAND = 2;
 
-/** One side of the round, as it stands. */
+/**
+ * One side of the round, as it stands: a name, the cards, and what they are worth.
+ *
+ * The *common* part of a participant rather than the union of every field one might have. X3 is where
+ * the optional `outcome` came off it.
+ *
+ * That field was optional because one type was holding three different things: the dealer, who can
+ * never have an outcome (`win/lose/push` is a relation *to* them); a player mid-round, who does not
+ * have one yet; and a settled player, who always does. The comment that stood here said as much and
+ * named the price — *"a settled player and a live player are now the same type, told apart by whether
+ * a field happens to be set"* — and the bill arrived twice, in two other modules. `payout` in
+ * `table.ts` carried a `case undefined` branch it described as one that *"can never be taken"*, and
+ * `formatParticipant` in `render.ts` noted that a rules bug would print as *"a missing column rather
+ * than as a wrong value or a compile error"*. Both were the same fact: the type could not say which
+ * kind it held, so every reader had to.
+ *
+ * This partly reverses a decision this file argued for on purpose, so the reversal is worth stating
+ * exactly. The alternative rejected then was a *wrapper* — `PlayerResult = { player, outcome }` —
+ * objected to as *"a type whose only job was to say and how it ended"*. That objection still stands,
+ * and an intersection is not that type: it adds the field rather than boxing the value, so a
+ * `SettledPlayer` **is** a `Participant`. It passes to anything that takes one, `formatParticipant`
+ * included, and nothing reaches through a field to get at the participant inside. What the merge
+ * bought was one type and no unwrapping; what it cost was the compiler knowing which kind it had. The
+ * intersection keeps the first and refunds the second.
+ *
+ * With the field gone, a live seat cannot carry an outcome at all — which is a stronger claim than the
+ * one `PlayerTurn.players` used to make in prose, and it costs no second type to make it.
+ */
 export type Participant = {
   readonly name: string;
   readonly hand: readonly Card[];
@@ -51,20 +78,6 @@ export type Participant = {
    * decided winner drift apart.
    */
   readonly score: number;
-  /**
-   * F8: how this player's round ended, against the dealer.
-   *
-   * Optional, and the reason is the whole trade this field represents. A `Participant` is also the
-   * dealer, who can never have an outcome — `win/lose/push` is a relation *to* them, so there is nothing
-   * true to put here — and it is every player during a `PlayerTurn`, before the dealer has stood and
-   * before any outcome exists. Set in exactly one place, `withOutcome`, called only when a round settles.
-   *
-   * The cost, stated: a settled player and a live player are now the same type, told apart by whether a
-   * field happens to be set. The alternative was a second type — `PlayerResult = { player, outcome }` —
-   * which made that distinction the compiler's business at the price of a type whose only job was to say
-   * "and how it ended". One type won; this comment is what the compiler used to do.
-   */
-  readonly outcome?: Outcome;
 };
 
 /**
@@ -80,6 +93,19 @@ export type Participant = {
 export type Outcome = "win" | "lose" | "push";
 
 /**
+ * A player whose round is over, and how it ended.
+ *
+ * An intersection rather than a second declaration repeating the three fields: the compiler keeps the
+ * two in step, so a field added to `Participant` arrives here without this line changing.
+ *
+ * The assignability runs one way, which is the half `Participant`'s note above does not make. A
+ * `Participant` is not assignable to `SettledPlayer`, so nothing becomes settled by forgetting to say
+ * how it ended. `withOutcome` is the only place one is built, `RoundResult` the only place one is
+ * held.
+ */
+export type SettledPlayer = Participant & { readonly outcome: Outcome };
+
+/**
  * The finished round.
  *
  * F8: the dealer stays a field of its own rather than becoming the first element of `players`, and
@@ -92,11 +118,14 @@ export type Outcome = "win" | "lose" | "push";
 export type RoundResult = {
   readonly dealer: Participant;
   /**
-   * Every player, each carrying the `outcome` they finished with. The same `Participant[]` a
-   * `PlayerTurn` holds, structurally — what makes these the *settled* seats is that `withOutcome` has
-   * been over them, which is a fact about how they were built rather than one the type records.
+   * Every player, each carrying the `outcome` they finished with — and, since X3, saying so.
+   *
+   * This used to be the same `readonly Participant[]` a `PlayerTurn` holds, under a comment conceding
+   * that what made these the *settled* seats was *"a fact about how they were built rather than one
+   * the type records"*. It is recorded now, and `table.ts` is where that shows: `payout` takes an
+   * `Outcome` rather than an `Outcome | undefined`.
    */
-  readonly players: readonly Participant[];
+  readonly players: readonly SettledPlayer[];
 };
 
 /** F2: the two things a player can do. R11 and R12 are the consequences of each. */
@@ -192,9 +221,11 @@ export type PlayerTurn = {
    * `Participant`s, not names and hands, so `render.ts` formats a turn with the same code it formats a
    * result, and the score is still computed in exactly one module.
    *
-   * None of them carries an `outcome` here — no outcome exists until the dealer has stood — and the type
-   * no longer says so. That is what merging `PlayerResult` into `Participant` gave up: a live seat and a
-   * settled seat are the same type, and the difference is a field's presence rather than a signature.
+   * None of them can carry an `outcome` — no outcome exists until the dealer has stood — and since X3
+   * that is enforced rather than asserted: a `Participant` has no such field to set. The sentence that
+   * stood here was the concession X3 came to collect — *"a live seat and a settled seat are the same
+   * type, and the difference is a field's presence rather than a signature"*. The difference is a
+   * signature now, and it is `RoundResult` that carries the other one.
    */
   readonly players: readonly Participant[];
   /**
@@ -354,8 +385,13 @@ export function startRound(deck: readonly Card[], playerNames: readonly string[]
 /**
  * Resume a round with the active player's decision.
  *
- * A `switch` with no `default`: the compiler checks both members of `PlayerAction` are handled, so
- * adding double-down or split (F7) fails to compile here until this function accounts for it.
+ * A `switch` with no `default`: a third `PlayerAction` would leave a path returning `undefined`, and
+ * the declared return type is `Round`, so adding double-down or split (F7) fails to compile here until
+ * this function accounts for it.
+ *
+ * Deliberately without the `assertNever` X3 gave `payout` in `table.ts`. The check is already made, by
+ * the return type; what `assertNever` adds there is a better error message and a throw in place of an
+ * implicit `undefined` feeding arithmetic. Neither applies here, so a call would be ceremony.
  */
 export function applyPlayerAction(playerTurn: PlayerTurn, action: PlayerAction): Round {
   switch (action) {
@@ -549,7 +585,7 @@ function decideOutcome(player: Participant, dealer: Participant): Outcome {
  * Written as a function so `startRound` reads as the rule it is applying, and so the `Outcome` literal
  * is checked against `withOutcome`'s parameter rather than widening to `string` on its way in.
  */
-function allLose(players: readonly Participant[]): readonly Participant[] {
+function allLose(players: readonly Participant[]): readonly SettledPlayer[] {
   return players.map((player) => withOutcome(player, "lose"));
 }
 
@@ -583,7 +619,7 @@ function turn(
  * everyone a loser, and `dealerPlays` compared each seat. Re-deriving either here would be a second
  * opinion.
  */
-function settle(dealer: Participant, players: readonly Participant[]): SettledRound {
+function settle(dealer: Participant, players: readonly SettledPlayer[]): SettledRound {
   return { status: "settled", result: { dealer, players } };
 }
 
@@ -592,12 +628,18 @@ function participant(name: string, hand: readonly Card[]): Participant {
 }
 
 /**
- * The same player, with how their round ended.
+ * The same player, settled.
  *
- * The only place `outcome` is ever written, which is what keeps the optional field honest: a participant
- * has one exactly when a round settled over it. A copy rather than an assignment, and no longer by
- * discipline — `outcome` is `readonly`, so `player.outcome = outcome` does not compile.
+ * `Participant` in, `SettledPlayer` out, which is the type-level statement of what settling *is*:
+ * everything the participant was, plus how it ended. It is the only place a `SettledPlayer` comes
+ * from, so the two ways a round can end cannot disagree about what a settled seat looks like.
+ *
+ * There used to be a paragraph here explaining that this was *"the only place `outcome` is ever
+ * written, which is what keeps the optional field honest"*. There is no optional field left to keep
+ * honest: the type says a settled player has an outcome, and this is the function that produces one.
+ * The copy stands for the reason it always did — every field is `readonly`, so editing the
+ * participant it was handed does not compile.
  */
-function withOutcome(player: Participant, outcome: Outcome): Participant {
+function withOutcome(player: Participant, outcome: Outcome): SettledPlayer {
   return { ...player, outcome };
 }

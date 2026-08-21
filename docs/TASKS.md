@@ -24,8 +24,11 @@ So each task names the comments it is expected to retire. **A session that adds 
 deleting a comment has probably not earned it** — that is the honest finding to report, not a
 failure to hide. A reversal is a result.
 
-Four backlog items get picked up on the way (F7, F9, F10, F11), because a concept introduced with a
-functional excuse is easier to defend than one introduced to be shown.
+Backlog items get picked up on the way (F7, F9, F10), because a concept introduced with a functional
+excuse is easier to defend than one introduced to be shown. **X3 is the exception that qualifies
+that rule**: it was planned with F11 riding along, F11 was built and then reverted, and the type work
+it was meant to justify turned out to justify itself. A concept needs a reason; it does not need a
+feature.
 
 ## Conditions of done, every task
 
@@ -49,7 +52,7 @@ found with `grep`.
 
 ```
 X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6
- ✅    ✅    ✅    └─ model ─┘  edges  survey
+ ✅    ✅    ✅    ✅   model  edges  survey
 ```
 
 Strictly linear, and the order is load-bearing twice: X1's `readonly` is what makes X4's `Hand` a
@@ -225,54 +228,119 @@ is worth reopening once a seat records *how* it finished — if `advance` has to
 
 ---
 
-## X3 — A player's state as a sum type (lands **F11**)
+## X3 — The settled/live split ✅ landed
 
-**Concept.** Discriminated unions beyond `Round`; intersection types; `in`-narrowing and
-user-defined type predicates; `assertNever` and the `never` type.
+**Concept.** Intersection types; user-defined type predicates and `in`-narrowing; `assertNever` and
+the `never` type.
 
-**Scope.** `game.ts`, `table.ts`, `render.ts`, `docs/BACKLOG.md`.
+**Scope.** `game.ts`, `table.ts`, `render.ts`. No new module, and no behaviour change — the four
+acceptance runs print what they printed before.
 
-**Why.** This is the branch's one acknowledged modelling compromise, and `Participant.outcome`
-argues both sides of it at length: the field is optional because a `Participant` is also the dealer,
-who can never have an outcome, and also a mid-round player, who does not have one yet — so *"a
-settled player and a live player are now the same type, told apart by whether a field happens to be
-set"*. The bill arrives twice. `payout` in `table.ts` carries a `case undefined` branch described as
-*"this branch exists and can never be taken"*, and `formatParticipant` in `render.ts` notes that a
-rules bug would print as *"a missing column rather than as a wrong value or a compile error"*.
+**What landed.**
 
-**Recommended shape.** An intersection rather than the `PlayerResult = { player, outcome }` wrapper
-that `game.ts` rejected — so the original objection, *"a type whose only job was to say and how it
-ended"*, does not simply return:
+- `Participant` is the *common* part — name, hand, score — and `SettledPlayer = Participant &
+  { outcome }` is what a round produces. `RoundResult.players` is the second; `PlayerTurn.players` is
+  still the first, and a live seat now has no `outcome` field to set at all.
+- `payout` takes an `Outcome` rather than an `Outcome | undefined`, and closes on
+  `default: return assertNever(outcome)`.
+- `render.ts` narrows with an `isSettled` predicate whose body is the `in` check.
 
-```ts
-type Participant   = { readonly name: string; readonly hand: readonly Card[]; readonly score: number };
-type SettledPlayer = Participant & { readonly outcome: Outcome };
-type RoundResult   = { readonly dealer: Participant; readonly players: readonly SettledPlayer[] };
-```
+**Comments retired.** Five, which is the most of any task so far and the reason for picking this one:
 
-**What changes.**
+- `Participant.outcome`'s paragraph — *"a settled player and a live player are now the same type, told
+  apart by whether a field happens to be set"* — and the field with it.
+- `payout`'s `case undefined` and the paragraph explaining that it *"can never be taken"*.
+- `formatParticipant`'s failure-mode note, that a rules bug prints as *"a missing column rather than as
+  a wrong value or a compile error"*.
+- `RoundResult.players`'s concession that what makes these the settled seats is *"a fact about how they
+  were built rather than one the type records"*.
+- `PlayerTurn.players`'s restatement of the same thing from the live side.
 
-- `payout(outcome: Outcome)` loses its unreachable branch; close the `switch` with `assertNever` so
-  a new `Outcome` fails to compile here.
-- `render.ts` narrows with `"outcome" in participant` or with an `isSettled(p): p is SettledPlayer`
-  predicate. Write both, keep whichever reads better, and record why in the comment — the choice
-  between structural narrowing and a named predicate is the teachable part.
-- **F11 rides along**, and is the functional excuse. `PlayerTurn.players` gains a state
-  (`"playing" | "natural" | "done"`), `advance` skips any seat not `"playing"`, and a player dealt
-  21 is never asked hit-or-stand. `BACKLOG.md`'s F11 entry already predicts this shape; mark it
-  landed there.
+**The reversal, stated where it happened.** This partly undoes a decision `game.ts` argued for on
+purpose, so the argument is rebuilt rather than replaced. The alternative rejected back then was a
+*wrapper*, `PlayerResult = { player, outcome }`, objected to as *"a type whose only job was to say and
+how it ended"*. That objection still stands and an intersection is not that type: it adds a field
+rather than boxing a value, so a `SettledPlayer` **is** a `Participant` and passes to
+`formatParticipant` with no unwrapping anywhere. What the original merge bought was one type and no
+unwrapping; what it cost was the compiler knowing which kind it held. The intersection keeps the first
+and refunds the second — so the honest verdict is not *"that decision was wrong"* but *"that decision
+priced a wrapper against an optional field, and the third option was not on the table"*.
 
-**Judgement call, in-session.** `decideOutcome`'s clause order is load-bearing and its comment
-explains each position. Once a seat records *how* it finished, that function could read `state`
-instead of re-deriving `isBust`/`isBlackjack`. Decide it deliberately; do not let it happen by
-accident.
+**F11 was built, verified, and reverted — the session's real finding.** X3 was planned with F11
+riding along as *"the functional excuse"*: a `PlayerState` on a `LivePlayer = Participant & { state }`,
+`advance` finding the next `"playing"` seat rather than stepping to the next index, a natural never
+asked. It was built and it worked. It came out for two reasons, and the first is the one that
+generalises:
 
-**Be honest about the reversal.** This partly undoes a decision `game.ts` argued for on purpose. The
-comment should say what the merge bought, where the bill came due, and what changed — that is
-stronger than either decision defended alone.
+- **The type work did not need an excuse.** `SettledPlayer` closes two functional problems of its own
+  — `payout`'s unreachable branch and `formatParticipant`'s missing column. Attaching a second backlog
+  item to a change that already justifies itself is not an excuse, it is scope. The branch's rule is
+  that a concept needs a reason; it does not follow that every concept needs a *feature*.
+- **It was where the reading cost was concentrated.** `advance` went from `players.at(next) ===
+  undefined` to `findIndex((player, index) => index >= from && player.state === "playing")`; `stand`
+  stopped being the function that copies nothing; and a third state existed that only one call site
+  could tell apart from the second. Three real costs for one rule, and the type lesson survives
+  without them.
 
-**Size warning.** The largest of the three type-level tasks. If it runs long, land the settled/live
-split first and take F11's state field as a second commit.
+Details, and the two facts the spike established, are recorded against F11 in `BACKLOG.md`. Worth
+carrying forward: F11 has an unstated prerequisite on **F1**, because no two-card hand can bust only
+once soft aces demote `A,A` from 22 to 12.
+
+**`assertNever`, and the honest limit of it.** It does **not** buy exhaustiveness in `payout`. Without
+it, a fourth `Outcome` already fails to compile — a switch that falls through returns `undefined`, and
+the declared return type is `number`. Verified both ways: without the `default`, `tsc` reports
+*"Function lacks ending return statement and return type does not include 'undefined'"* at the
+signature; with it, `Argument of type '"surrender"' is not assignable to parameter of type 'never'` at
+the `assertNever` call. Two real gains, and they are what the comment claims: the error names the
+member nobody handled instead of pointing at the signature, and the impossible branch throws instead
+of returning an implicit `undefined` into `seat.chips + …`, which would not crash — it would quietly
+make every later bankroll `NaN`.
+
+Used **once**, and deliberately not added to `applyPlayerAction`. That switch already fails to compile
+on a third `PlayerAction`, for the same duller reason, and its result is not arithmetic — a call there
+would be ceremony. Kept local to `table.ts`; if a second case appears it moves to a module.
+
+**Predicate over `in`, and what that costs.** Both were written. `if ("outcome" in participant)` narrows
+the union perfectly well — the union does not collapse under subtype reduction, which was worth
+checking before relying on it. The predicate won on two counts: it names the domain question rather
+than the mechanism, and it puts the link between *has an outcome* and *is settled* in one place. The
+cost is the teachable half: `in` is a check the compiler performs, a predicate is a claim the compiler
+*believes*. `return true` would compile and would be a lie. The body is the `in` check and nothing
+else, which is the only thing keeping that trust cheap.
+
+It is also where the whole task admits what it is. An intersection has no runtime existence — it is a
+compile-time claim over a plain object — so the only way to tell a settled seat from a live one at
+runtime is to ask whether a property is there. Coming from sealed hierarchies in Java or Scala, that
+gap is the disorienting part, and `isSettled` is the one line where TypeScript says so out loud.
+
+**A union that widens nothing.** `formatParticipant(participant: Participant | SettledPlayer)` accepts
+exactly what `Participant` alone accepted, because `SettledPlayer` is assignable to `Participant`. The
+union is not there to let more things in; it is there so the body has two cases to narrow between.
+Worth stating because the two readings are easy to confuse.
+
+**What it cost.**
+
+- `settleBets` still pairs seats to players by index, and the `undefined` branch X2 left behind is still
+  there. X2 predicted *"X3 removes the optional outcome and this branch closes with it"*, and that was
+  half right: there were two absences, not one, and only the outcome was avoidable. The missing player is
+  a pairing the compiler cannot check, so the branch moved out of `payout` — where it was a claim about
+  what an outcome is worth — and into `settleBets`, where it is a claim about the invariant that actually
+  failed.
+- **The prose bill: 139 comment lines added against 44 removed.** Roughly 95 lines of prose on about 40
+  of code, which is still the worst ratio on this branch even after F11 came out (it was 225/75 with
+  F11 in). Most of it is the reversal: refuting a decision costs more page than making one, because both
+  the original argument and its defeat have to be legible. A second slice is `assertNever` explaining
+  what it does *not* buy, which is longer than explaining what it does. One trim pass was made on the
+  places the same argument appeared twice; the rest was left, because each paragraph answers a question
+  an interviewer would ask. Whether that is the right call is arguable, and **X6 is the place to revisit
+  it with the whole branch in view.**
+
+**Verified rather than asserted.** Six type-level claims compiled in a scratch file and confirmed to
+fail: `Participant` used as `SettledPlayer`, a `RoundResult` whose player has no outcome, and reading
+`.outcome` off a `PlayerTurn`'s player, among them. The two that should compile — `SettledPlayer` used
+as a `Participant`, and `isSettled` narrowing — do. All four acceptance runs print correct rounds, one
+of them landing on a `push`, and fixed-deck runs against a local HTTP server confirm that busting still
+advances the seat and that a surviving hit re-asks the same one.
 
 **Depends on.** X2.
 

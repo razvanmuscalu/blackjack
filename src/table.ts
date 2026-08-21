@@ -65,20 +65,30 @@ export function openTable(playerNames: NonEmptyArray<string>): NonEmptyArray<Sea
  * exactly what dropping broke seats or F9's deck management would introduce.
  *
  * `noUncheckedIndexedAccess` makes that last sentence visible instead of merely written down:
- * `result.players.at(index)` is a `Participant | undefined`, so the pairing that "holds" now has to
- * say what it does when it does not. It hands `undefined` to `payout`, which already accepts one and
- * pays nothing for it. That is the honest reading — a seat with no player opposite it is the same
- * failure as a player with no outcome, and both are rules bugs rather than reasons to move chips.
- * X3 removes the optional outcome and this branch closes with it.
+ * `result.players.at(index)` is a `SettledPlayer | undefined`, so the pairing that "holds" has to say
+ * what it does when it does not. Zero, for the reason `payout` used to give: a seat with no player
+ * opposite it is a rules bug, and taking chips off somebody is a worse way to report one than leaving
+ * them be.
+ *
+ * X3 is where that stopped being one absence and became visibly two. It was written here as if the
+ * missing player and the missing outcome were the same failure; they are not, and only one of them
+ * was ever avoidable. The optional outcome was a modelling shortcut and `SettledPlayer` retires it —
+ * `payout` takes an `Outcome`, not an `Outcome | undefined`. The missing *player* is a pairing this
+ * function does by index and the compiler cannot check, so the branch stays, and it belongs here
+ * rather than inside `payout`: it is this function's invariant that failed, not a fact about what an
+ * outcome is worth.
  *
  * A new array rather than an update in place, which `readonly Seat[]` now enforces rather than asks
  * for: `seat.chips += payout(...)` does not compile.
  */
 export function settleBets(seats: NonEmptyArray<Seat>, result: RoundResult): NonEmptyArray<Seat> {
-  return mapNonEmpty(seats, (seat, index) => ({
-    name: seat.name,
-    chips: seat.chips + payout(result.players.at(index)?.outcome),
-  }));
+  return mapNonEmpty(seats, (seat, index) => {
+    const player = result.players.at(index);
+    return {
+      name: seat.name,
+      chips: seat.chips + (player === undefined ? 0 : payout(player.outcome)),
+    };
+  });
 }
 
 /**
@@ -88,15 +98,21 @@ export function settleBets(seats: NonEmptyArray<Seat>, result: RoundResult): Non
  * rather than zero by coincidence. A natural pays the same 1:1 as any other win: `Outcome` records
  * *that* a player won, not *how*, and 3:2 would need the round to say which wins were blackjacks.
  *
- * The `undefined` case is the bill for `Participant.outcome` being optional (`game.ts`), presented
- * in a new module. A settled round has an outcome for every seat — `dealerPlays` and the dealer's
- * blackjack are the only two ways to build one, and both fill the field — but the type does not say
- * so. It absorbs a second absence since X2: `settleBets` now reaches for its player with `.at()`, so
- * a seat with no player opposite it arrives here too. Neither can happen; both would be bugs in the
- * rules, and zero is the right answer to a bug of that kind. Taking chips off a player is a worse way
- * to report one than leaving them be.
+ * Three cases and no fourth. There used to be a `case undefined` here, under a paragraph explaining
+ * that it *"can never be taken"* — the bill for `Participant.outcome` being optional in `game.ts`,
+ * presented in a module that had no say in it. X3's `SettledPlayer` makes the outcome required, so
+ * the branch is gone and the parameter is an `Outcome`.
+ *
+ * What the `default` is for, given that. **Not** exhaustiveness on its own: without it, a fourth
+ * member of `Outcome` already fails to compile, because a switch that falls through would return
+ * `undefined` and the declared return type is `number`. `assertNever` buys two things over that.
+ * The error moves from the signature — *"function lacks ending return statement"* — to this line, and
+ * names the member nobody handled, which is the difference between being told something is wrong and
+ * being told what. And it turns the impossible branch into a throw rather than an implicit
+ * `undefined`, which matters here more than most places: this result is added to a chip count, so a
+ * silent `undefined` would not throw, it would quietly make every subsequent bankroll `NaN`.
  */
-function payout(outcome: Outcome | undefined): number {
+function payout(outcome: Outcome): number {
   switch (outcome) {
     case "win":
       return STAKE;
@@ -104,9 +120,29 @@ function payout(outcome: Outcome | undefined): number {
       return -STAKE;
     case "push":
       return 0;
-    case undefined:
-      return 0;
+    default:
+      return assertNever(outcome);
   }
+}
+
+/**
+ * The branch the compiler believes cannot be reached.
+ *
+ * The whole trick is the parameter type. `never` is the type with no values, so an argument only
+ * assigns to it once the narrowing above has ruled every case out — which means the call compiles
+ * exactly while the switch is exhaustive, and stops compiling the moment it is not.
+ *
+ * Local to this module, and used once. It is the sort of helper that wants to be shared, and there is
+ * nothing yet to share it with: `applyPlayerAction` in `game.ts` is the other exhaustive switch, and
+ * adding a call there would be ceremony — it has no `default`, all its cases return, and a third
+ * `PlayerAction` breaks it already. This one earns the call because of what its value is used for, not
+ * because the switch is a switch. If a second such case appears, this moves to a module of its own.
+ *
+ * *Handled rather than asserted*, which is the phrase `card.ts` and `activePlayer` already use for
+ * writing out a branch that cannot be taken instead of silencing it.
+ */
+function assertNever(value: never): never {
+  throw new Error(`unreachable: ${String(value)}`);
 }
 
 /**
