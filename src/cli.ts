@@ -18,12 +18,12 @@ const DEFAULT_PLAYER_NAME = "Razvan";
 
 /** R1, R2, A3, F8: the two things the command line can say. */
 export type CommandLine = {
-  deckUrl: string;
+  readonly deckUrl: string;
   /**
    * F8: seats, in the order they were typed — and so the order they are dealt and play. Never empty:
    * no names means one player, `DEFAULT_PLAYER_NAME` (A3).
    */
-  playerNames: string[];
+  readonly playerNames: readonly string[];
 };
 
 /**
@@ -45,7 +45,7 @@ export type CommandLine = {
  * "one gate, not defensive checks scattered through" applies to the command line as much as to the
  * deck. A `new URL()` guard here would be a second place that can reject the same input.
  */
-export function parseArgs(argv: string[]): CommandLine {
+export function parseArgs(argv: readonly string[]): CommandLine {
   // `.at()` rather than `argv[0]`: `noUncheckedIndexedAccess` is not part of `strict` and is not on,
   // so `argv[0]` is typed `string` while being `undefined` at runtime — the `??` below would be a
   // branch the compiler believes is dead. `.at()` is typed `string | undefined` and tells the truth.

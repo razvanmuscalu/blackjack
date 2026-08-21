@@ -30,7 +30,7 @@ const CARD_SEPARATOR = ",";
  * index and the array as further arguments, which `formatCard` happens to ignore. Relying on that
  * makes a reader check an arity to know the line is correct.
  */
-function formatHand(hand: Card[]): string {
+function formatHand(hand: readonly Card[]): string {
   return hand.map((card) => formatCard(card)).join(CARD_SEPARATOR);
 }
 
@@ -97,11 +97,11 @@ function formatDealerUpcard(dealer: Participant): string {
  *
  * `renderPlayerTurn` used to take a whole `PlayerTurn` and read three of its five fields. A round is
  * not the formatter's business — the deck cursor least of all — and demanding one meant that anything
- * wanting a live table printed had to *be* a round, or build a fake one. The fork under `scratchpad/`
- * had to do exactly that, and once `src/`'s cursor became a class it had to construct an object of a
- * class it disagrees with to satisfy a field this module never reads. That is what made the coupling
- * worth removing rather than worth noting: it was always wrong, and it only became expensive when the
- * cursor stopped being a record anyone could fake.
+ * wanting a live table printed had to *be* a round, or build a fake one. That stopped being merely
+ * untidy once the cursor became a class: a caller with a table to print but no round to hand over
+ * had to construct a `DeckCursor` to satisfy a field this module never reads, and a class with a
+ * private field cannot be faked with an object literal. The coupling was always wrong; it only
+ * became expensive when the cursor stopped being a record anyone could stand in for.
  *
  * Narrowing the parameter rather than splitting it into three, which is the version this repo argued
  * itself out of once. Before F8 the obvious fix was two arguments, `(dealer, player)`. F8 made it
@@ -115,7 +115,7 @@ function formatDealerUpcard(dealer: Participant): string {
  */
 type LiveTable = {
   readonly dealer: Participant;
-  readonly players: Participant[];
+  readonly players: readonly Participant[];
   readonly active: number;
 };
 
@@ -193,7 +193,7 @@ export function renderResult(result: RoundResult): string {
  * Still no arithmetic here. The chips arrive computed by `table.ts`, for the same reason the scores
  * arrive computed by `game.ts`.
  */
-export function renderStandings(seats: Seat[]): string {
+export function renderStandings(seats: readonly Seat[]): string {
   const lines = seats.map((seat) => [seat.name, String(seat.chips)].join(FIELD_SEPARATOR));
   return `\n${lines.join("\n")}\n`;
 }

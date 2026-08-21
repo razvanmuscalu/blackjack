@@ -2,6 +2,12 @@
 
 [![CI](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml/badge.svg)](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml)
 
+> **You are on `backlog-exploration`, not the submission.** `main` is the submission and is
+> unchanged. This branch is a workshop: it takes the game past the brief (backlog items F1–F6 and
+> F8 have landed) and is now being used to work through TypeScript concepts deliberately. It has
+> **no tests**, no session transcripts, and no task or audit documents — all removed on purpose, so
+> the typecheck is the only gate. Everything the notes below describe still exists on `main`.
+
 ## Razvan's Notes
 
 I enjoyed doing this challenge, learning some TypeScript along the way too.
@@ -26,6 +32,11 @@ This sort of extensibility is something that could/should be baked into design o
 
 I did not go down this route as the given spec is quite explicit on the rules of the game, but I would be happy to chat further about this in the interview.
 
+**On this branch** the `scratchpad/` fork has been deleted; the git history keeps it. It imported
+half of `src/`, so every change made here broke the fork first — and the question it existed to ask,
+*how would this code have to change to become a real game?*, has been answered by `src/` itself
+changing.
+
 ## Overview
 
 A command-line blackjack game in TypeScript, written as a take-home exercise.
@@ -41,12 +52,12 @@ server.
 | [`docs/SPEC.md`](docs/SPEC.md) | The exercise brief, transcribed verbatim |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Requirements taken from the brief, and the assumptions made where it was silent |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Module layout, types, testing strategy, and the decisions behind them |
-| [`docs/TASKS.md`](docs/TASKS.md) | The work, split into tasks |
-| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Work considered and consciously deferred |
-| [`docs/AUDIT.md`](docs/AUDIT.md) | Every requirement and assumption, and the test that proves it |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Work considered and consciously deferred — F1–F6 and F8 have since landed on this branch |
+| [`docs/TASKS.md`](docs/TASKS.md) | This branch's work, as tasks X0–X6 — one TypeScript concept per session |
 
-[`AI_CONVERSATION.md`](AI_CONVERSATION.md) indexes the AI conversation history, with per-session
-transcripts in [`docs/conversation/`](docs/conversation/).
+`main`'s version of `docs/TASKS.md` is the MVP breakdown (T1–T6); here it is the exploration plan.
+The requirement-to-test audit (`docs/AUDIT.md`) and the session transcripts (`AI_CONVERSATION.md`,
+`docs/conversation/`) are on `main` only — they index the tests, which this branch does not have.
 
 ## Prerequisites
 
@@ -61,9 +72,8 @@ The version is pinned rather than left as `--lts`, which moves. There is no buil
 runs the TypeScript sources directly.
 
 **One runtime dependency**, `zod`, which validates the deck the endpoint returns; it has no
-dependencies of its own. The dev dependencies are TypeScript and its Node types — the tests need
-nothing beyond the standard library, including the one that exercises the HTTP call. See
-[`docs/DESIGN.md`](docs/DESIGN.md) for why the one dependency earns its place.
+dependencies of its own. The dev dependencies are TypeScript and its Node types, and nothing else.
+See [`docs/DESIGN.md`](docs/DESIGN.md) for why the one dependency earns its place.
 
 ## Running it
 
@@ -74,47 +84,53 @@ node src/main.ts
 # an explicit deck URL
 node src/main.ts https://sandbox.getunleash.io/blackjack/shuffle
 
-# …and a player name
-node src/main.ts https://sandbox.getunleash.io/blackjack/shuffle Ivar
+# …and one seat per name
+node src/main.ts https://sandbox.getunleash.io/blackjack/shuffle Ivar Astrid Bjorn
 ```
 
-Both arguments are positional and optional: the first is the deck URL, defaulting to the sandbox
-endpoint above; the second is the player's name, defaulting to `Razvan`. A name cannot be given
-without a URL — a lone argument is read as the URL.
+The arguments are positional and all optional: the first is the deck URL, defaulting to the sandbox
+endpoint above; everything after it is a player's name, defaulting to a single seat called `Razvan`.
+A name cannot be given without a URL — a lone argument is read as the URL.
 
-One round is played and the result printed:
+The game is interactive on this branch (F2). Each player is asked `hit or stand?` in seat order,
+with the dealer's hole card withheld; that conversation happens on **stderr**, so `2>/dev/null`
+leaves only results on stdout. Once every seat is done the dealer plays their own hand to 17 (F3),
+the round is settled, the chips are printed (F6), and you are asked whether to deal another:
 
 ```
-Winner: Ivar
+$ printf 'stand\nn\n' | node src/main.ts
+Dealer | 21 | C4,DA,HK,D6
+Razvan | 15 | C7,H8 | lose
 
-Dealer | 24 | CQ,H6,D8
-Ivar | 19 | C8,CA
+Razvan | 90
 ```
+
+R15's `Winner:` line is gone: with more than one seat (F8) the dealer can be ahead of one player and
+behind another at once, so each player's line carries its own outcome instead.
 
 The deck is reshuffled by the endpoint on every call, so the outcome differs each run. If the deck
-cannot be fetched, the program explains why on stderr, writes nothing to stdout, and exits non-zero.
+cannot be fetched, the program explains why on stderr and exits non-zero — and since a session can
+print several rounds, it never prints a partial one.
 
 ## Commands
 
 ```bash
-npm test            # the hermetic test suite — no network, passes offline
-npm run test:e2e    # the end-to-end suite — needs the internet, hits the live endpoint
-npm run typecheck   # type check — required, see below
+npm run typecheck   # the only gate on this branch — required, see below
 ```
 
 `npm run typecheck` is not optional. Node strips type annotations at load time **without checking
 them**, so running the code proves nothing about its types. `tsc` is configured with `noEmit` and
 used purely as a checker.
 
-The two test commands are split by **network egress**, not by test style: `npm test` runs everything
-that works offline — including the HTTP client's tests and the program's own, both of which use a
-local server, the latter by spawning the CLI at it — so a network outage can never look like a broken
-game. `npm run test:e2e` is the tier that checks the program against the live endpoint.
-[`docs/DESIGN.md`](docs/DESIGN.md) sets out why the split falls there, and
-[`docs/AUDIT.md`](docs/AUDIT.md) maps each requirement to the test that covers it.
+**There are no tests here**, and `npm test` no longer exists. `main` has three tiers, split by
+network egress rather than by test style, with `docs/AUDIT.md` mapping each requirement to the test
+that proves it. They were removed on this branch because the work it does is moving guarantees *into
+the type system* — a session is judged by whether the compiler now catches what a comment used to
+assert — which makes the typecheck a coherent gate. The trade is real and worth naming: behaviour is
+verified by running the program, not by a suite.
 
-That same split decides what CI does. [`.github/workflows/ci.yml`](.github/workflows/ci.yml) runs all
-three commands on every push and pull request, but in two jobs: `npm run typecheck` and `npm test`
-are the gate, and they are what the badge above reports. The end-to-end tier runs beside them and is
-marked `continue-on-error`, so it reports its result without being able to fail the build — an
-outage at someone else's endpoint is not a broken game, and should not turn the badge red.
+[`.github/workflows/ci.yml`](.github/workflows/ci.yml) is `main`'s gate and is left alone: it runs
+`npm run typecheck` and `npm test` on pushes to `main` and on pull requests, with the end-to-end
+tier beside them marked `continue-on-error` so an outage at someone else's endpoint cannot turn the
+badge red. It is not wired to this branch, and a pull request from it would fail on the missing
+`npm test` — the correct signal, not one to silence.

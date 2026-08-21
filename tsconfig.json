@@ -17,8 +17,8 @@
     // Node does not rewrite import specifiers, so imports name the .ts file that exists on disk.
     "allowImportingTsExtensions": true
   },
-  // The end-to-end tier is checked too, and so is the design fork under `scratchpad/`. Node erases
-  // types without checking them, so a directory left out here would be the one piece of TypeScript
-  // in the repo that nothing ever type-checks — and the fork is runnable code, not a sketch.
-  "include": ["src/**/*.ts", "e2e/**/*.ts", "scratchpad/**/*.ts"]
+  // `src/` is all there is on this branch: the end-to-end tier and the `scratchpad/` fork were
+  // removed with X0. Node erases types without checking them, so anything left out here would be
+  // TypeScript that nothing ever checks — keep this in step with what exists.
+  "include": ["src/**/*.ts"]
 }

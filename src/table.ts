@@ -39,12 +39,12 @@ const STARTING_CHIPS = 100;
  * ID's job, and is the only thing `startRound` is given back.
  */
 export type Seat = {
-  name: string;
-  chips: number;
+  readonly name: string;
+  readonly chips: number;
 };
 
 /** F6: the table as it opens, in the seat order the command line gave. */
-export function openTable(playerNames: string[]): Seat[] {
+export function openTable(playerNames: readonly string[]): readonly Seat[] {
   return playerNames.map((name) => ({ name, chips: STARTING_CHIPS }));
 }
 
@@ -57,10 +57,10 @@ export function openTable(playerNames: string[]): Seat[] {
  * Keying by name is the change to make the first time seats can be filtered or reordered, which is
  * exactly what dropping broke seats or F9's deck management would introduce.
  *
- * A new array rather than an update in place, for the reason `game.ts` copies everything: the caller
- * is still holding the seats they passed in.
+ * A new array rather than an update in place, which `readonly Seat[]` now enforces rather than asks
+ * for: `seat.chips += payout(...)` does not compile.
  */
-export function settleBets(seats: Seat[], result: RoundResult): Seat[] {
+export function settleBets(seats: readonly Seat[], result: RoundResult): readonly Seat[] {
   return seats.map((seat, index) => ({
     name: seat.name,
     chips: seat.chips + payout(result.players[index].outcome),
@@ -102,6 +102,6 @@ function payout(outcome: Outcome | undefined): number {
  * seats behind them — the point at which the index pairing above stops being free. With a table of
  * one, the default, the two rules are identical.
  */
-export function tableIsOpen(seats: Seat[]): boolean {
+export function tableIsOpen(seats: readonly Seat[]): boolean {
   return seats.every((seat) => seat.chips >= STAKE);
 }

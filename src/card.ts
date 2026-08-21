@@ -25,8 +25,17 @@ export type Suit = z.infer<typeof SuitSchema>;
 /** R4: the thirteen values, as the strings they arrive in. */
 export type Rank = z.infer<typeof RankSchema>;
 
-/** R3: one card of the deck. */
-export type Card = z.infer<typeof CardSchema>;
+/**
+ * R3: one card of the deck.
+ *
+ * `Readonly<...>` around the inferred type rather than the bare `z.infer`, and that wrapper is the
+ * deep half of this branch's immutability rule. `readonly Card[]` — the form every signature below
+ * and in `hand.ts`, `game.ts` and `render.ts` uses — freezes the *array*: `hand[0] = otherCard`
+ * stops compiling, while `hand[0].value = "A"` would not, because `readonly` on an array says
+ * nothing about what is in it. One utility type applied once at the source closes that everywhere a
+ * card travels, with no `Readonly<>` at a single call site.
+ */
+export type Card = Readonly<z.infer<typeof CardSchema>>;
 
 // R5: face cards are 10, an Ace is 11, number cards are their number.
 //
@@ -106,9 +115,12 @@ export class DeckParseError extends Error {
  * An empty deck is accepted here — running out of cards mid-round is A8's problem, and it belongs
  * to the game rules rather than to this boundary.
  */
-export function parseDeck(input: unknown): Card[] {
+export function parseDeck(input: unknown): readonly Card[] {
   const result = DeckSchema.safeParse(input);
   if (result.success) {
+    // Zod hands back a plain `Card[]` it has just built and nobody else holds, and it widens to
+    // `readonly Card[]` on the way out. That is the shape this codebase uses wherever an array is
+    // constructed: mutable while it is being filled, frozen the moment it is published.
     return result.data;
   }
 

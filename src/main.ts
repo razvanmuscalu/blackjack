@@ -79,7 +79,11 @@ async function main(): Promise<void> {
  * R7, R8, A4: a round can be over before anybody is asked anything — a dealer blackjack settles the
  * whole table — hence the branch rather than always going through the prompt loop.
  */
-async function playRound(deckUrl: string, seats: Seat[], answers: Answers): Promise<Seat[]> {
+async function playRound(
+  deckUrl: string,
+  seats: readonly Seat[],
+  answers: Answers,
+): Promise<readonly Seat[]> {
   const deck = await fetchDeck(deckUrl);
   const round = startRound(deck, seats.map((seat) => seat.name));
   const result = round.status === "settled" ? round.result : await askUntilSettled(round, answers);

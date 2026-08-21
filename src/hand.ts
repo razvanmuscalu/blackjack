@@ -3,6 +3,9 @@
 // Pure arithmetic over an array — no I/O, no state. This is also the seam the real ace rule (F1) is
 // implemented behind: `score` is the only function in the program that decides what a collection of
 // cards totals, so soft aces landed here and changed nothing else.
+//
+// Every hand arrives as `readonly Card[]`. These three functions read a hand and never touch it,
+// which used to be true because none of them happened to contain a `push`; it is now a signature.
 
 import { cardValue, type Card } from "./card.ts";
 
@@ -23,7 +26,7 @@ import { cardValue, type Card } from "./card.ts";
  * of the interview as it's something I know - but otherwise, in the job, I would have no problem with
  * more declarative-style programming.
  */
-export function score(hand: Card[]): number {
+export function score(hand: readonly Card[]): number {
   let total = 0;
   let aces = 0;
   for (const card of hand) {
@@ -47,7 +50,7 @@ export function score(hand: Card[]): number {
  * The card count is the whole point of the rule. Three cards totalling 21 is a perfectly good hand
  * and not a blackjack, so the length test is checked as well as the score rather than instead of it.
  */
-export function isBlackjack(hand: Card[]): boolean {
+export function isBlackjack(hand: readonly Card[]): boolean {
   return hand.length === 2 && score(hand) === 21;
 }
 
@@ -56,6 +59,6 @@ export function isBlackjack(hand: Card[]): boolean {
  *
  * Strictly above — 21 itself is the best hand in the game, not the first losing one.
  */
-export function isBust(hand: Card[]): boolean {
+export function isBust(hand: readonly Card[]): boolean {
   return score(hand) > 21;
 }

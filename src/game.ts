@@ -19,6 +19,15 @@
 // The cost, stated: the program's dataflow now loops back. `main.ts` calls into this module, gets a
 // turn, and calls in again. R10's disappearance is the other cost — the fixed rule is gone rather than
 // kept as a default, because two ways to play one round is two things to explain.
+//
+// Every type below is `readonly`, in every field and every array. That is the rule this file used to
+// state three times in prose — a function returns a new value rather than editing the one it was
+// given, because the caller is still holding it — and it is now a signature: `hit` cannot `push` onto
+// the hand it was handed, and `withOutcome` cannot assign into the participant it copies. Two things
+// it is not. `readonly` is erased before the code runs, so it constrains this codebase and not a
+// JavaScript caller reaching in from outside; and `Object.freeze`, the runtime version of the same
+// claim, is deliberately not used — every caller is in this repo, so the compiler is the right place
+// to catch this, and freezing would cost a call per allocation to defend against nobody.
 
 import { type Card } from "./card.ts";
 import { isBlackjack, isBust, score } from "./hand.ts";
@@ -34,14 +43,14 @@ const CARDS_PER_HAND = 2;
 
 /** One side of the round, as it stands. */
 export type Participant = {
-  name: string;
-  hand: Card[];
+  readonly name: string;
+  readonly hand: readonly Card[];
   /**
    * The total. Derivable from `hand`, and carried anyway so `render.ts` formats without doing
    * arithmetic — two modules scoring the same hand independently is how a printed total and a
    * decided winner drift apart.
    */
-  score: number;
+  readonly score: number;
   /**
    * F8: how this player's round ended, against the dealer.
    *
@@ -55,7 +64,7 @@ export type Participant = {
    * which made that distinction the compiler's business at the price of a type whose only job was to say
    * "and how it ended". One type won; this comment is what the compiler used to do.
    */
-  outcome?: Outcome;
+  readonly outcome?: Outcome;
 };
 
 /**
@@ -81,13 +90,13 @@ export type Outcome = "win" | "lose" | "push";
  * hole card is hidden, they are never prompted, and they play last and by rule.
  */
 export type RoundResult = {
-  dealer: Participant;
+  readonly dealer: Participant;
   /**
    * Every player, each carrying the `outcome` they finished with. The same `Participant[]` a
    * `PlayerTurn` holds, structurally — what makes these the *settled* seats is that `withOutcome` has
    * been over them, which is a fact about how they were built rather than one the type records.
    */
-  players: Participant[];
+  readonly players: readonly Participant[];
 };
 
 /** F2: the two things a player can do. R11 and R12 are the consequences of each. */
@@ -98,9 +107,11 @@ export type PlayerAction = "hit" | "stand";
  *
  * A2: index 0 is the top and draws move forwards, so "how many are gone" is the whole of the state.
  *
- * Immutable. `draw` returns the card *and* the position that taking it produced, and the cursor drawn
- * from stays valid where it was — so a caller cannot take a card without also being handed the
- * consequence, and cannot forget to keep it.
+ * Immutable — which is now the module's rule rather than this type's argument, so what follows is
+ * only what is particular to a cursor. `draw` returns the card *and* the position that taking it
+ * produced, and the cursor drawn from stays valid where it was, so a caller cannot take a card
+ * without also being handed the consequence, and cannot forget to keep it. No `readonly` field
+ * expresses that; the shape of the method does.
  *
  * It arrived at that shape the long way round, and the route is the argument for it. It began as a
  * record that `draw()` advanced in place, carrying the rule *"mutable, and never shared: every
@@ -121,14 +132,9 @@ export type PlayerAction = "hit" | "stand";
  * shape can stand in for a cursor, and `{ ...cursor }` fails to compile rather than silently
  * producing a cursor-shaped object with no cursor in it (the spread of a class with private fields is
  * `{}`).
- *
- * Shared with the fork under `scratchpad/`, which imports this class rather than declaring its own.
- * It briefly could not: while this cursor mutated and the fork's did not, the two designs disagreed
- * about the *policy* attached to the shape, and a class is a shape plus a policy. That disagreement
- * is what ended above, so the sharing came back.
  */
 export class DeckCursor {
-  #deck: Card[];
+  #deck: readonly Card[];
   #drawn: number;
 
   /**
@@ -140,7 +146,7 @@ export class DeckCursor {
    * a parameter property is syntax that has to be *transformed*, not erased. The tidiest thing
    * TypeScript offers for writing a constructor is the one thing this runtime cannot run.
    */
-  constructor(deck: Card[], drawn = 0) {
+  constructor(deck: readonly Card[], drawn = 0) {
     this.#deck = deck;
     this.#drawn = drawn;
   }
@@ -152,9 +158,10 @@ export class DeckCursor {
    * deck source returned something unexpected or the table is too big for one deck (F9), and both are
    * cases where silence would be harmful.
    *
-   * The deck is shared with the cursor it came from rather than copied — it is never written to, and
-   * copying 52 cards per draw to guard against a mutation nobody performs is a cost with no matching
-   * risk. So a draw allocates one small object, which is what the discarded `copy()` allocated too.
+   * The deck is shared with the cursor it came from rather than copied. `readonly Card[]` is what
+   * makes that safe rather than merely true today: nothing can write to the array, so copying 52
+   * cards per draw would guard against a mutation the compiler already refuses. A draw allocates one
+   * small object, which is what the discarded `copy()` allocated too.
    */
   draw(): [Card, DeckCursor] {
     if (this.#drawn >= this.#deck.length) {
@@ -171,7 +178,7 @@ export class DeckCursor {
  * that used to be a closure inside one long function is now a field on a value somebody else holds.
  */
 export type PlayerTurn = {
-  status: "player-turn";
+  readonly status: "player-turn";
   /**
    * F8: every player at the table, in seat order — the order they were dealt and the order they act.
    *
@@ -182,13 +189,13 @@ export type PlayerTurn = {
    * no longer says so. That is what merging `PlayerResult` into `Participant` gave up: a live seat and a
    * settled seat are the same type, and the difference is a field's presence rather than a signature.
    */
-  players: Participant[];
+  readonly players: readonly Participant[];
   /**
    * F8: which seat the round is waiting on. Always a valid index into `players` — a turn only exists
    * while somebody still has a decision to make, and `advance` settles the round instead of building
    * one when the index runs past the last seat.
    */
-  active: number;
+  readonly active: number;
   /**
    * The dealer as they stand — R6 dealt them two cards, and R12 means they will not touch them until
    * every player is done.
@@ -198,7 +205,7 @@ export type PlayerTurn = {
    * nothing: what keeps the hole card hidden is `render.ts` choosing not to print it, not this
    * declaration declining to know it.
    */
-  dealer: Participant;
+  readonly dealer: Participant;
   /**
    * Where the round got to in the deck — the continuation, in one field. Carried as a cursor rather
    * than as a loose array and index because every function here either advances it or hands it on
@@ -210,7 +217,7 @@ export type PlayerTurn = {
    * stop mutating. Two turns holding one advancing cursor would make `applyPlayerAction` stop being a
    * function of its arguments, which is the whole of what F2's resumable round rests on.
    */
-  cursor: DeckCursor;
+  readonly cursor: DeckCursor;
 };
 
 /**
@@ -221,8 +228,8 @@ export type PlayerTurn = {
  * `result` — so nothing needed the name until the asymmetry became the thing worth fixing.
  */
 export type SettledRound = {
-  status: "settled";
-  result: RoundResult;
+  readonly status: "settled";
+  readonly result: RoundResult;
 };
 
 /**
@@ -267,17 +274,21 @@ export class DeckExhaustedError extends Error {
  * F8: `playerNames` rather than one name. Seat order is argument order, and it decides who gets which
  * card, so it is not cosmetic on a fixed deck.
  */
-export function startRound(deck: Card[], playerNames: string[]): Round {
+export function startRound(deck: readonly Card[], playerNames: readonly string[]): Round {
   // `let`, and this is the bill for an immutable cursor: a loop cannot advance one without
-  // reassigning it. The fork under `scratchpad/` has kept this `let` in its own deal since F8 and
-  // records it as its worst line item; `src` used to be able to say it paid nothing for the same
-  // change, because its cursor mutated. It no longer can. That cost was never about the shape of a
-  // round — it was about who was allowed to mutate what.
+  // reassigning it. This deal used to pay nothing for the alternating order F5 introduced, because
+  // the cursor mutated and the loop could ignore it. The cost was never about the shape of a round
+  // — it was about who was allowed to mutate what.
   let cursor = new DeckCursor(deck);
 
   // F5 + F8: a card to each player in seat order, then one to the dealer, twice — the real deal, not
   // R6's two-then-two. F5 wrote this as four `draw` calls for two hands; with N players it has to be
   // a loop, and the loop says the rule out loud: the deal goes round the table, not down it.
+  //
+  // Mutable arrays, on purpose and for the length of this function only. `push` needs a `Card[]`,
+  // and a `Card[]` widens to `readonly Card[]` on the way out — so the deal keeps its loop and
+  // everything downstream keeps the guarantee. That contrast is the shape to look for: mutable
+  // while a value is being built, frozen the moment it is handed to anyone else.
   const playerHands: Card[][] = playerNames.map(() => []);
   const dealerHand: Card[] = [];
   for (let round = 0; round < CARDS_PER_HAND; round += 1) {
@@ -336,10 +347,9 @@ export function applyPlayerAction(playerTurn: PlayerTurn, action: PlayerAction):
  * automatically, because whether to stop is the player's question and not the program's.
  */
 function hit(playerTurn: PlayerTurn): Round {
-  // One copy, not two. The hand is copied because `push` would edit the array the caller is still
-  // holding; the cursor needs no such care, because drawing from one produces a new one rather than
-  // moving the old. This is the site that got shorter when the cursor stopped mutating — the copy
-  // that used to stand here is now fused into the draw, where it cannot be forgotten.
+  // A new array rather than a `push`, which `readonly Card[]` now enforces instead of asking for.
+  // The cursor needs no such line at all: drawing from one produces a new one rather than moving the
+  // old, so the copy that used to stand here is fused into the draw where it cannot be forgotten.
   const [card, cursor] = playerTurn.cursor.draw();
   const active = playerTurn.players[playerTurn.active];
   const hand = [...active.hand, card];
@@ -376,7 +386,7 @@ function stand(playerTurn: PlayerTurn): Round {
  * next" is answered once rather than twice.
  */
 function advance(
-  players: Participant[],
+  players: readonly Participant[],
   next: number,
   dealer: Participant,
   cursor: DeckCursor,
@@ -400,14 +410,18 @@ function advance(
  * skip it buys nothing but a branch.
  */
 function dealerPlays(
-  players: Participant[],
+  players: readonly Participant[],
   dealerAtDeal: Participant,
   cursorAtTurn: DeckCursor,
 ): SettledRound {
-  // The hand is copied, as in `hit`, and for the same reason. The cursor is not — it is reassigned
-  // as the dealer draws, and the one the turn is holding stays where it was.
+  // A mutable local again, because the loop below pushes — and it has to start as a *copy* rather
+  // than adopt the hand it was given, because the assignment only runs one way: a `Card[]` is a
+  // `readonly Card[]`, never the reverse. The copy was already here, for correctness; what changed
+  // is that it is now compulsory rather than remembered, which is the whole of what this task buys.
+  // The cursor needs no copy — it is reassigned as the dealer draws, and the one the turn is holding
+  // stays where it was.
   let cursor = cursorAtTurn;
-  const dealerHand = [...dealerAtDeal.hand];
+  const dealerHand: Card[] = [...dealerAtDeal.hand];
 
   // A13: the condition is tested before drawing. A do-while would deal a card to a dealer who is
   // already standing — with a hand of 17 dealt outright, that is a card they never earned.
@@ -473,7 +487,7 @@ function decideOutcome(player: Participant, dealer: Participant): Outcome {
  * Written as a function so `startRound` reads as the rule it is applying, and so the `Outcome` literal
  * is checked against `withOutcome`'s parameter rather than widening to `string` on its way in.
  */
-function allLose(players: Participant[]): Participant[] {
+function allLose(players: readonly Participant[]): readonly Participant[] {
   return players.map((player) => withOutcome(player, "lose"));
 }
 
@@ -489,8 +503,8 @@ function allLose(players: Participant[]): Participant[] {
  * paragraph — why a defensive copy here would guard against nothing, and why that was a caller-side
  * invariant this function could not enforce. An immutable cursor has no such invariant to state.
  */
-function  turn(
-  players: Participant[],
+function turn(
+  players: readonly Participant[],
   active: number,
   dealer: Participant,
   cursor: DeckCursor,
@@ -507,11 +521,11 @@ function  turn(
  * everyone a loser, and `dealerPlays` compared each seat. Re-deriving either here would be a second
  * opinion.
  */
-function settle(dealer: Participant, players: Participant[]): SettledRound {
+function settle(dealer: Participant, players: readonly Participant[]): SettledRound {
   return { status: "settled", result: { dealer, players } };
 }
 
-function participant(name: string, hand: Card[]): Participant {
+function participant(name: string, hand: readonly Card[]): Participant {
   return { name, hand, score: score(hand) };
 }
 
@@ -519,8 +533,8 @@ function participant(name: string, hand: Card[]): Participant {
  * The same player, with how their round ended.
  *
  * The only place `outcome` is ever written, which is what keeps the optional field honest: a participant
- * has one exactly when a round settled over it. A copy rather than an assignment, for the reason every
- * other function here copies — the caller is still holding the participant they passed in.
+ * has one exactly when a round settled over it. A copy rather than an assignment, and no longer by
+ * discipline — `outcome` is `readonly`, so `player.outcome = outcome` does not compile.
  */
 function withOutcome(player: Participant, outcome: Outcome): Participant {
   return { ...player, outcome };

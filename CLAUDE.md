@@ -18,8 +18,13 @@ Read these before writing code. They are the contract for every session.
 | [`docs/SPEC.md`](docs/SPEC.md) | The brief, transcribed verbatim. Quoted, never interpreted. |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Functional requirements **R1–R15** from the spec; assumptions **A1–A13** for its gaps; non-functional requirements, unnumbered. |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Module layout, types, testing strategy, decisions worth defending. |
-| [`docs/TASKS.md`](docs/TASKS.md) | MVP work as tasks **T1–T6**, one per session, with dependencies. |
-| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Deferred work **F1–F10** — considered and consciously left out. |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Deferred work **F1–F11** — considered and consciously left out. F1–F6 and F8 have since landed on this branch. |
+| [`docs/TASKS.md`](docs/TASKS.md) | This branch's work as tasks **X0–X6**, one per session, in order. Each names the TypeScript concept it introduces and the comments it should retire. |
+
+**Start a session by reading `TASKS.md` and finding the first task not marked landed.** It is the
+map; nothing else says what comes next. `main`'s version of that file is the MVP breakdown
+(**T1–T6**) and does not apply here, and `docs/AUDIT.md` — which test proves which requirement —
+was deleted with the tests. See **This branch** below.
 
 **Governing principle: build the spec, literally.** Where real blackjack and the written brief
 disagree, the brief wins — it is what their reference implementation will be graded against.
@@ -54,8 +59,20 @@ the code boring.
 
 ## Code style
 
-- **Boring, explicit TypeScript.** No clever type-level programming, no decorators, no
-  dependency-injection frameworks, no metaprogramming.
+- **Explicit TypeScript over clever TypeScript.** The language is on the table — classes,
+  interfaces, generics, utility types, discriminated unions — where the feature carries its weight.
+  The test is not "is it vanilla" but two questions: *can I explain this cold in an interview*, and
+  *does it replace a comment or a convention with a check the compiler makes*. A feature that turns
+  prose in a docstring into a compile error has earned its place; one that only demonstrates the
+  feature has not.
+
+  Still out, on both counts: type-level programming for its own sake (conditional and mapped-type
+  gymnastics, template-literal type tricks), decorators, dependency-injection frameworks,
+  metaprogramming.
+
+  On the `backlog-exploration` branch, learning a concept is itself a legitimate reason to reach for
+  it — but the justification written next to it has to be the real one, including "this cost more
+  than it bought" when that is the honest answer.
 - **Standard library first.** Every third-party dependency needs a one-line justification, dev-only
   ones included. If it cannot be justified, it does not go in. There is exactly one runtime
   dependency — `zod`, validating the deck at the boundary so the card types and the checks that
@@ -81,17 +98,41 @@ Learned the hard way in session 01 — do not re-learn these.
   specifiers, so `import { cardValue } from "./card.ts"` is what actually resolves at runtime.
   TypeScript rejects a `.ts` specifier unless `allowImportingTsExtensions` is on — it is, in
   `tsconfig.json`, which is why the two agree.
+- **`erasableSyntaxOnly` rules out two things classes usually reach for.** `enum` and parameter
+  properties (`constructor(private deck: Card[])`) are syntax Node would have to *transform*, not
+  erase, so `tsconfig.json` rejects both. Union-of-string-literals replaces the first; two explicit
+  assignments replace the second (see `DeckCursor`).
 - The globally installed `typescript` is 7.0.2 while this project pins 5.9.3. `npm run typecheck`
   uses the local one — trust it over editor squiggles if they ever disagree.
+
+## This branch
+
+`main` is the submission and is frozen. `backlog-exploration` is the workshop: it has taken `src/`
+past the brief (F1–F6, F8) and is now working through TypeScript concepts one session at a time,
+each with a functional excuse from the backlog where one exists.
+
+Three conventions from `main` are **suspended here**, deliberately rather than by neglect:
+
+- **No tests.** `npm run typecheck` is the only gate; `npm test` and the E2E tier are gone, and so
+  is `docs/AUDIT.md`. Several sessions are about moving a check *out* of a test and into the type
+  system, so behaviour is verified by running the program (see the README's Running it section).
+- **No session transcripts.** `AI_CONVERSATION.md` and `docs/conversation/` were deleted; commits
+  carry code and doc changes only.
+- **No requirement-to-test audit**, for the same reason: there is nothing left for it to point at.
+
+`docs/TASKS.md` is *not* suspended — it is rewritten. It now holds **X0–X6**, one TypeScript concept
+per session, each with a functional excuse from the backlog where one exists. Mark a task landed
+there as part of the commit that lands it.
+
+What is *not* suspended: reasoning is still written down next to the code it governs, with the same
+honesty about cost. A session that finds a construct cost more than it bought says so — a reversal
+is a result, not a failure. And a session that adds a construct without deleting a comment has
+probably not earned it.
 
 ## Working conventions
 
 - One session ≈ one commit. Commits are small and incremental; the git history is part of the
   submission.
-- Each commit carries its functionality **plus** a new `docs/conversation/NN_*.md` session
-  transcript **plus** the matching index line in `AI_CONVERSATION.md`.
-- Session transcripts are verbatim and lightly trimmed — see `AI_CONVERSATION.md` for the exact
-  convention and its one exception.
 - Design decisions and their tradeoffs get recorded as they are made — assumptions in
   `docs/REQUIREMENTS.md`, design tradeoffs in `docs/DESIGN.md`, deferrals in `docs/BACKLOG.md`.
   Keep them there rather than starting a fourth overlapping document.

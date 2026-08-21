@@ -222,7 +222,7 @@ trailing newline part of the format, so the module that owns the format emits it
 that `main.ts` must write the string verbatim with `process.stdout.write` — `console.log` would
 append a second.
 
-**`fetchDeck` returns `Card[]`, not a decoded body.** The HTTP boundary and the schema boundary are
+**`fetchDeck` returns cards, not a decoded body.** The HTTP boundary and the schema boundary are
 the same line, so one function crosses both. The reason is narrower than tidiness: `Response.json()`
 is typed `any`, not `unknown` — `const leaked: number = await response.json()` compiles silently
 under `strict`. Handing that value straight to `parseDeck(input: unknown)` absorbs it structurally,
@@ -241,7 +241,35 @@ live sandbox endpoint exits cleanly in ~0.3s. The risk `process.exit()` guards a
 exist here; the one it creates does. If a lingering socket ever appears, the fix is a `connection:
 close` header, not `process.exit()`.
 
+**Immutability is `readonly`, not `Object.freeze`.** *(`backlog-exploration` only.)* Every field of
+every type in `src/` is `readonly`, and every array that crosses a signature is a `readonly T[]`.
+The rule it replaces was prose: three separate comments — in `settleBets`, `hit` and `dealerPlays` —
+each said a version of *"a new array rather than an update in place, because the caller is still
+holding what they passed in"*, and each described a discipline a later edit could quietly break.
+`readonly` turns all three into compile errors and the comments into one sentence apiece.
+
+Two limits, stated because they are the first thing a reviewer should ask about. `readonly` is
+erased with the rest of the types, so it constrains this codebase and not a JavaScript caller
+reaching in from outside; `Object.freeze` is the runtime version of the same claim and is
+deliberately not used, because every caller is in this repo — the compiler is the right place to
+catch this, and freezing would cost a call per allocation to defend against nobody. And `readonly
+T[]` is *shallow*: it freezes the array, not the cards in it. That is why `Card` is declared as
+`Readonly<z.infer<typeof CardSchema>>` at the schema, rather than wrapped at each use.
+
+The cost is that assignability runs one way — a `Card[]` is a `readonly Card[]`, never the reverse.
+Arrays built with `push` stay mutable locals and widen on the way out, which is the shape to expect
+throughout: mutable while a value is being built, frozen the moment it is handed on. `dealerPlays`
+is the only function that has to copy in order to get a mutable array back, and it was already
+copying for correctness.
+
 ## Testing strategy
+
+> **Not in force on this branch.** `backlog-exploration` has no tests — the whole tier was removed
+> so that the only gate is `npm run typecheck`, and several of its sessions are about moving a check
+> out of a test and into the type system. The section below describes the submission on `main`,
+> where the suite and `docs/AUDIT.md` still live. It is kept because the *reasoning* — why the split
+> falls on network egress, why the pure core is trivial to test at all — is what the design is for,
+> and because the tests are one `git checkout main -- src` away.
 
 Node's built-in runner (`node --test`) throughout. Test names cite the R or A they cover, so a
 failure names the rule it broke.

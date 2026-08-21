@@ -4,7 +4,7 @@
 // "here is a URL" and "here are cards" is caught here and named (A9), so `main.ts` has one thing to
 // print and the game rules never see a failure at all.
 //
-// The HTTP boundary and the schema boundary are the same line, so this function returns `Card[]`
+// The HTTP boundary and the schema boundary are the same line, so this function returns cards
 // rather than a decoded body: `Response.json()` is typed `any`, and handing it straight to
 // `parseDeck(input: unknown)` is what stops that `any` travelling any further.
 
@@ -46,7 +46,7 @@ export class DeckFetchError extends Error {
  * from `parseDeck` — when it arrived but was not a deck. No retries and no timeout; both are
  * [F10](../docs/BACKLOG.md).
  */
-export async function fetchDeck(url: string): Promise<Card[]> {
+export async function fetchDeck(url: string): Promise<readonly Card[]> {
   const response = await requestDeck(url);
 
   if (!response.ok) {
