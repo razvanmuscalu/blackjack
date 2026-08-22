@@ -22,7 +22,7 @@ export type RoundResult = {
 
 export type PlayerAction = "hit" | "stand";
 
-export type Round = PlayerTurn | SettledRound;
+export type Round = LiveRound | SettledRound;
 
 export class DeckCursor {
   #deck: readonly Card[];
@@ -60,8 +60,14 @@ export class SettledRound {
   }
 }
 
-export class PlayerTurn {
-  readonly dealer: Participant;
+export type DealerUpcard = {
+  readonly name: string;
+  readonly shown: readonly Card[];
+  readonly hidden: number;
+};
+
+export class LiveRound {
+  #dealer: Participant;
   #acted: readonly Participant[];
   #remaining: NonEmptyArray<Participant>;
   #cursor: DeckCursor;
@@ -72,10 +78,15 @@ export class PlayerTurn {
     dealer: Participant,
     cursor: DeckCursor,
   ) {
-    this.dealer = dealer;
+    this.#dealer = dealer;
     this.#acted = acted;
     this.#remaining = remaining;
     this.#cursor = cursor;
+  }
+
+  get dealerUpcard(): DealerUpcard {
+    const { name, hand } = this.#dealer;
+    return { name, shown: hand.cards.slice(0, 1), hidden: hand.cards.slice(1).length };
   }
 
   get active(): Participant {
@@ -110,7 +121,7 @@ export class PlayerTurn {
       return new SettledRound({ dealer, players: allLose(players) });
     }
 
-    return PlayerTurn.#advance([], players, dealer, cursor);
+    return LiveRound.#advance([], players, dealer, cursor);
   }
 
   apply(action: PlayerAction): Round {
@@ -127,14 +138,14 @@ export class PlayerTurn {
     const [active, ...later] = this.#remaining;
     const played = participant(active.name, active.hand.add(card));
     if (played.hand.isBust()) {
-      return PlayerTurn.#advance([...this.#acted, played], later, this.dealer, cursor);
+      return LiveRound.#advance([...this.#acted, played], later, this.#dealer, cursor);
     }
-    return new PlayerTurn(this.#acted, [played, ...later], this.dealer, cursor);
+    return new LiveRound(this.#acted, [played, ...later], this.#dealer, cursor);
   }
 
   #stand(): Round {
     const [active, ...later] = this.#remaining;
-    return PlayerTurn.#advance([...this.#acted, active], later, this.dealer, this.#cursor);
+    return LiveRound.#advance([...this.#acted, active], later, this.#dealer, this.#cursor);
   }
 
   static #advance(
@@ -145,9 +156,9 @@ export class PlayerTurn {
   ): Round {
     const [active, ...later] = remaining;
     if (active === undefined) {
-      return PlayerTurn.#dealerPlays(acted, dealer, cursor);
+      return LiveRound.#dealerPlays(acted, dealer, cursor);
     }
-    return new PlayerTurn(acted, [active, ...later], dealer, cursor);
+    return new LiveRound(acted, [active, ...later], dealer, cursor);
   }
 
   static #dealerPlays(

@@ -26,7 +26,7 @@ the further out the two impure modules sit, the more of the program is trivially
 |---|---|---|
 | `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
 | `src/hand.ts` | `score`, `isBlackjack`, `isBust` — the `Hand` class that owns all three (X4) | pure |
-| `src/game.ts` | `PlayerTurn` and `SettledRound`, the two states a round can be in (X7), and the `Participant`/`RoundResult` types they produce | pure |
+| `src/game.ts` | `LiveRound` and `SettledRound`, the two states a round can be in (X7), and the `Participant`/`RoundResult` types they produce | pure |
 | `src/render.ts` | `renderResult` | pure |
 | `src/cli.ts` | `parseArgs` | pure |
 | `src/table.ts` | `Seat`, `House`, and the `Table` class that owns the seats (X7) — chips across rounds (F6) | pure |
@@ -58,14 +58,14 @@ comment.
 | `hand.ts` — `score`, `Hand.score` | R5, F1 (a departure from A1, and the only one) |
 | `hand.ts` — `isBust` | R11 |
 | `hand.ts` — `isBlackjack` | R7 |
-| `game.ts` — `PlayerTurn.deal`'s deal | R6, F5 (round the table, not down it), F8 |
-| `game.ts` — `PlayerTurn.deal`'s early settle | R7, R8, A4 |
-| `game.ts` — `PlayerTurn.apply`, `#hit`, `#advance` | R10, R11, R12, F8 (a bust advances the seat) |
+| `game.ts` — `LiveRound.deal`'s deal | R6, F5 (round the table, not down it), F8 |
+| `game.ts` — `LiveRound.deal`'s early settle | R7, R8, A4 |
+| `game.ts` — `LiveRound.apply`, `#hit`, `#advance` | R10, R11, R12, F8 (a bust advances the seat) |
 | `game.ts` — `#dealerPlays` | R13, F3 (stands at 17), R12 |
 | `game.ts` — `decideOutcome` | R7, R11, R13, F3, F4, F8 |
 | `game.ts` — `DeckCursor`, `DeckExhaustedError` | A2, A8 |
 | `render.ts` — `formatParticipant`, `renderResult` | R15, A6, A7, A10, F8 |
-| `render.ts` — `formatDealerUpcard`, `renderPlayerTurn` | F2 (invented format), R6, R12, R15 |
+| `render.ts` — `formatDealerUpcard`, `renderLiveRound` | F2 (invented format), R6, R12, R15 |
 | `render.ts` — `renderStandings` | F6 (invented format) |
 | `cli.ts` — `parseArgs` | R1, R2, A3, F8 |
 | `cli.ts` — `parsePlayerAction`, `parseAnotherRound` | F2, F6 |
@@ -113,7 +113,7 @@ hold two fields together — the guarantee lives in the suite. This branch delet
 same guarantee has to live in the type or nowhere. The class is not better design in the abstract;
 it is what the branch's own constraint leaves.
 
-**Extended by X7 on `backlog-exploration`.** `PlayerTurn` and `SettledRound` are no longer type
+**Extended by X7 on `backlog-exploration`.** `LiveRound` and `SettledRound` are no longer type
 declarations at all — they are classes, and `Round` is the union of the two. The record types above
 that they are built from (`Participant`, `RoundResult`, `SettledPlayer`, `Outcome`) are unchanged
 and stay plain declarations, for the reason given: nothing validates them.
@@ -166,10 +166,13 @@ with no second consumer is a name to keep in step for nothing.
 
 **Turned down, with the reason**
 
-- **`Pick<PlayerTurn, "dealer" | "players">` for `LiveTable` (`render.ts`).** `LiveTable` is almost
-  exactly that shape, and `Pick` would re-establish in one line the coupling that was deliberately
-  cut when `renderPlayerTurn` stopped taking a whole round. It would also tie `active` to whatever
-  the round calls it — and the round calls it a `number`, where the formatter wants the participant.
+- **`Pick<LiveRound, "dealerUpcard" | "players">` for `LiveTable` (`render.ts`).** `LiveTable` is
+  almost exactly that shape, and `Pick` would re-establish in one line the coupling that was
+  deliberately cut when `renderLiveRound` stopped taking a whole round. Hiding the dealer made the
+  argument easier rather than harder: `Pick<LiveRound, "dealer">` is no longer expressible at all,
+  and the member `LiveTable` actually wants — `dealerUpcard` — is the narrowed view rather than the
+  round's own state, so writing the three fields out is both the looser coupling and the shorter
+  line.
 - **`Record<Outcome, number>` for `payout` (`table.ts`).** Strictly worse after X3: a lookup table
   loses the place where each outcome's reasoning is written down, and it loses `assertNever`'s error
   naming the member nobody handled.
@@ -382,8 +385,8 @@ defending about it:
   command line, which the program could not do before, because the endpoint reshuffles every call.
   The testability half of the argument is on credit until the suite comes back.
 
-**A round is two classes and a union (X7).** `Round` is `PlayerTurn | SettledRound`, both of them
-classes with private constructors, and the entry point is a static: `PlayerTurn.deal(deck, names)`.
+**A round is two classes and a union (X7).** `Round` is `LiveRound | SettledRound`, both of them
+classes with private constructors, and the entry point is a static: `LiveRound.deal(deck, names)`.
 Before X7 the same two states were record types and the operations on them were exported free
 functions — `startRound`, `applyPlayerAction`, `activePlayer` — each taking the state as its first
 argument and returning the next one. That is a class written out longhand, and `DeckCursor` (X1) and
@@ -395,7 +398,7 @@ argument and returning the next one. That is a class written out longhand, and `
   field the compiler used to guarantee. That is the exact trade this branch exists to run in the
   other direction. Two classes keep the union, and the union is the sealing.
 - **The discriminator is the class, not a `status` field.** The `status: "player-turn" | "settled"`
-  tags are gone; `round instanceof SettledRound` narrows, and the negative branch is a `PlayerTurn`.
+  tags are gone; `round instanceof SettledRound` narrows, and the negative branch is a `LiveRound`.
   One representation of one fact instead of two that can drift. The limit is real and worth saying
   out loud in an interview before being asked: `instanceof` narrowing rides on prototype identity,
   so it does not survive a serialisation boundary — a round through `structuredClone`, a cache, or a
@@ -406,9 +409,9 @@ argument and returning the next one. That is a class written out longhand, and `
   one place where TypeScript does give that shape back.
 - **The private constructor is what forced the static.** TypeScript's `private` is class-scoped, not
   module-scoped, so a free `startRound` sitting next to the class in the same file could not call
-  `new PlayerTurn(...)`. Keeping the constructor private meant moving the factory inside, and a
+  `new LiveRound(...)`. Keeping the constructor private meant moving the factory inside, and a
   union type alias cannot hold a static — there is no `Round.start`. So it lands on one arm and reads
-  slightly off: `PlayerTurn.deal` can return a `SettledRound`, because a dealer blackjack settles the
+  slightly off: `LiveRound.deal` can return a `SettledRound`, because a dealer blackjack settles the
   round before anyone acts. That awkwardness is the price of the invariant, paid knowingly. (Worth
   noting the constructor modifier is erasable, unlike the parameter properties `erasableSyntaxOnly`
   rejects — `private constructor` is a type-level modifier, `constructor(private x: T)` is a runtime
@@ -422,7 +425,7 @@ argument and returning the next one. That is a class written out longhand, and `
   private constructor *contains* that — one caller, four lines away, same class — but containment is
   not elimination, and this branch's whole test is that a compiler check beats a careful caller.
 
-  The second shape stops storing an index at all. `PlayerTurn` holds `#acted` (seats that have
+  The second shape stops storing an index at all. `LiveRound` holds `#acted` (seats that have
   finished) and `#remaining: NonEmptyArray<Participant>` (the active player, then those still to
   act); `active` is `#remaining[0]`, a `Participant` rather than `Participant | undefined` because a
   literal index into `readonly [T, ...T[]]` is exempt from `noUncheckedIndexedAccess`. There is no
@@ -500,6 +503,46 @@ The honest limit of the whole edit is that `settle` still pairs seats to players
 still carries the `undefined` branch X2 left there. Closing it means threading `NonEmptyArray` through
 `game.ts`, which X2 considered and declined on the record; a class around the seats does not change
 that argument.
+
+**The dealer's hole card is unreachable during a live round.** *(`backlog-exploration` only.)*
+`LiveRound` holds the dealer as `#dealer` and exposes only a `dealerUpcard` getter returning
+`{ name, shown, hidden }` — the name, the cards the player may see, and a count of the ones they may
+not. `render.ts` is never handed the full hand, so `formatDealerUpcard` cannot leak the hole card or
+the true score even by accident.
+
+Before this, `dealer` was a public `readonly Participant` and the masking lived entirely in
+`formatDealerUpcard`, which printed `??` for every card after the first and `?` for the score. That
+made *the player must not see the hole card* — R6's requirement, and the one rule of the game that is
+about concealment — a convention the renderer observed rather than a property the type had. A second
+renderer, a debug print, or a future stats feature would have got the secret for free. This is the
+selection test of the branch applied to encapsulation rather than to a language feature: the
+paragraph that used to explain the convention is now a compile error instead.
+
+Three details worth defending:
+
+- **`shown` and `hidden` are derived with `slice`, so nothing throws.** `hand.cards.slice(0, 1)` and
+  `hand.cards.slice(1).length` are total on a `readonly Card[]`; reading `cards[0]` instead would be
+  `Card | undefined` under `noUncheckedIndexedAccess` and would need a branch that cannot fire. The
+  alternative considered and rejected was typing `Hand`'s cards as `NonEmptyArray<Card>`, which is a
+  true statement about a dealt hand but forces `deal` to split its round-robin into an opening pass
+  that *creates* each hand and a loop that adds to it, because `new Hand()` starts empty. Ten lines
+  of restructuring to delete a branch that `slice` deletes for free.
+- **`hidden` is a count, not a constant.** The renderer still derives how many `??` to print from the
+  real hand rather than duplicating `CARDS_PER_HAND` on the far side of the boundary.
+- **It is a getter, not a method, and that is load-bearing.** A getter is indistinguishable from a
+  property to a reader, so `LiveRound` still satisfies `LiveTable` structurally and
+  `renderLiveRound(turn)` compiles with no annotation. A method would type as a function-valued
+  property, `LiveTable` would have to declare a callback into the round, and X7's structural-typing
+  finding would have been spent to buy nothing.
+
+**`PlayerTurn` was renamed to `LiveRound`.** *(`backlog-exploration` only.)* The old name described a
+move; the object is a round — it holds the dealer, every player and the cursor, and it outlives each
+seat's action. Three things read wrong because of it: `Round = PlayerTurn | SettledRound` was a union
+of a phase and a noun-plus-state rather than one noun in two states; `PlayerTurn.deal(...)` had a
+turn dealing a round, and could return a `SettledRound`; and `askUntilSettled`'s parameter was
+immediately reassigned across seats, outliving the thing its type was named after. `Live` was already
+this codebase's word for the state, in `render.ts`'s `LiveTable`. `renderPlayerTurn` became
+`renderLiveRound` with it, pairing with `renderResult`: one renderer per round state.
 
 **`main.ts` sets `process.exitCode` rather than calling `process.exit()`.** Writes to stdout are
 asynchronous when it is a pipe or a file, and `process.exit()` tears the process down without

@@ -1,5 +1,10 @@
 import { formatCard } from "./card.ts";
-import { type Participant, type RoundResult, type SettledPlayer } from "./game.ts";
+import {
+  type DealerUpcard,
+  type Participant,
+  type RoundResult,
+  type SettledPlayer,
+} from "./game.ts";
 import { type Hand } from "./hand.ts";
 import { type Seat } from "./table.ts";
 
@@ -26,23 +31,24 @@ const ACTION_PROMPT = "hit or stand? ";
 const HIDDEN_CARD = "??";
 const HIDDEN_SCORE = "?";
 
-function formatDealerUpcard(dealer: Participant): string {
-  const cards = dealer.hand.cards.map((card, index) =>
-    index === 0 ? formatCard(card) : HIDDEN_CARD,
-  );
+function formatDealerUpcard(dealer: DealerUpcard): string {
+  const cards = [
+    ...dealer.shown.map((card) => formatCard(card)),
+    ...Array.from({ length: dealer.hidden }, () => HIDDEN_CARD),
+  ];
 
   return [dealer.name, HIDDEN_SCORE, cards.join(CARD_SEPARATOR)].join(FIELD_SEPARATOR);
 }
 
 type LiveTable = {
-  readonly dealer: Participant;
+  readonly dealerUpcard: DealerUpcard;
   readonly players: readonly Participant[];
   readonly active: Participant;
 };
 
-export function renderPlayerTurn(table: LiveTable): string {
+export function renderLiveRound(table: LiveTable): string {
   const lines = [
-    formatDealerUpcard(table.dealer),
+    formatDealerUpcard(table.dealerUpcard),
     ...table.players.map((player) => formatParticipant(player)),
   ];
 

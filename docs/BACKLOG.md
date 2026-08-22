@@ -112,7 +112,7 @@ together. Depends on F2, since these are choices and there is currently no way t
 `readonly Hand[]` and nothing else has to change shape. Before X4 that same sentence meant a
 `readonly Card[][]` beside a `number[]` of totals, kept in step by whoever built them; the phrase
 *"the most invasive of these"* was measuring that, not the rule. What is left is genuinely about the
-rules: which hand the round is waiting on (a second index beside `PlayerTurn.active`), one stake per
+rules: which hand the round is waiting on (a second index beside `LiveRound.active`), one stake per
 hand rather than per seat, and a rendering format for a seat that occupies two lines.
 
 **Double-down was declined in X4, and the reason is not that it is hard.** It is the cheaper half of
@@ -158,7 +158,7 @@ It was removed as scope rather than because it failed, and three findings surviv
   lived in `main.ts`'s session loop, which was already carrying a table of chips from round to round.
   *"Whatever component owns multi-round state"* is that loop, and the deck source is only the policy.
 - **It needs one thing from `game.ts` that is not there.** A shoe has to know how much of a deck a
-  round spent. `PlayerTurn` carries its `DeckCursor`; `SettledRound` does not, and giving it one —
+  round spent. `LiveRound` carries its `DeckCursor`; `SettledRound` does not, and giving it one —
   plus a `remaining` getter on `DeckCursor` — is the real cost of this item. The alternative is
   counting the cards that ended up in hands, which is true today by convention and would break
   silently, with wrong cards and no crash, the first time anything drew a card that did not land in
@@ -202,7 +202,7 @@ and picked the cheap one: a dealer's natural still ends the round for everybody 
 player's natural is honoured at settlement by `decideOutcome`, where it beats a three-card dealer 21
 rather than pushing it (R7). Two lines, no new state — against this, which needs some.
 
-**What it changes.** `PlayerTurn` would have to say which seats are still playing, so `advance` can
+**What it changes.** `LiveRound` would have to say which seats are still playing, so `advance` can
 skip the ones that are not: `players` becomes something like `{ participant, status: "playing" |
 "blackjack" }[]`, and every function that rebuilds a player carries the status along. That state
 exists for exactly one rule, which is the argument against it and the reason this is written down

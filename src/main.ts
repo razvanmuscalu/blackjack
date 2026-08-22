@@ -7,9 +7,9 @@ import {
   fixedDeckIn,
   type DeckSource,
 } from "./deck-source.ts";
-import { PlayerTurn, SettledRound, type RoundResult } from "./game.ts";
+import { LiveRound, SettledRound, type RoundResult } from "./game.ts";
 import { parseAnotherRound, parseArgs, parsePlayerAction } from "./cli.ts";
-import { renderPlayerTurn, renderResult, renderStandings } from "./render.ts";
+import { renderLiveRound, renderResult, renderStandings } from "./render.ts";
 import { Table, type House } from "./table.ts";
 
 const ACTION_HELP = 'blackjack: answer "hit" or "stand"\n';
@@ -55,7 +55,7 @@ async function playRound(
   answers: Answers,
 ): Promise<Table> {
   const deck = await deckSource.nextDeck();
-  const round = PlayerTurn.deal(deck, table.names);
+  const round = LiveRound.deal(deck, table.names);
   const result =
     round instanceof SettledRound ? round.result : await askUntilSettled(round, answers);
   const settled = table.settle(result);
@@ -63,9 +63,9 @@ async function playRound(
   return settled;
 }
 
-async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promise<RoundResult> {
-  let turn = playerTurn;
-  process.stderr.write(renderPlayerTurn(turn));
+async function askUntilSettled(liveRound: LiveRound, answers: Answers): Promise<RoundResult> {
+  let turn = liveRound;
+  process.stderr.write(renderLiveRound(turn));
 
   for (;;) {
     const line = await nextAnswer(answers);
@@ -84,7 +84,7 @@ async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promis
       turn = round;
     }
 
-    process.stderr.write(renderPlayerTurn(turn));
+    process.stderr.write(renderLiveRound(turn));
   }
 }
 
