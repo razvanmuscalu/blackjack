@@ -41,6 +41,41 @@ argv → parseArgs → DeckSource → parseDeck → playRound → renderResult �
        (cli)       (deck-source) (card)      (game)      (render)      (main)
 ```
 
+### Requirement map
+
+Which code answers which rule. On `main` this is `docs/AUDIT.md`'s job, mapping requirements to the
+tests that prove them; that file went with the tests, and X6 removed the `// R7` tags in the code
+that were the last link left. So the map lives here, and the rule from `CLAUDE.md` — *every
+non-obvious branch traces to an R or an A* — is checked against this table rather than against a
+comment.
+
+| Where | Rules |
+|---|---|
+| `card.ts` — `SuitSchema`, `RankSchema`, `CardSchema`, `Card` | R3, R4 |
+| `card.ts` — `RANK_VALUES`, `cardValue` | R5 (an Ace is 11 here; F1 reconsiders it in the hand) |
+| `card.ts` — `SUIT_LETTERS`, `formatCard` | R14, A11 |
+| `card.ts` — `parseDeck`, `DeckParseError` | R3, R4, A9 (an empty deck is accepted; A8 is the rules' problem) |
+| `hand.ts` — `score`, `Hand.score` | R5, F1 (a departure from A1, and the only one) |
+| `hand.ts` — `isBust` | R11 |
+| `hand.ts` — `isBlackjack` | R7 |
+| `game.ts` — `startRound`'s deal | R6, F5 (round the table, not down it), F8 |
+| `game.ts` — `startRound`'s early settle | R7, R8, A4 |
+| `game.ts` — `hit`, `advance` | R10, R11, R12, F8 (a bust advances the seat) |
+| `game.ts` — `dealerPlays` | R13, F3 (stands at 17), R12 |
+| `game.ts` — `decideOutcome` | R7, R11, R13, F3, F4, F8 |
+| `game.ts` — `DeckCursor`, `DeckExhaustedError` | A2, A8 |
+| `render.ts` — `formatParticipant`, `renderResult` | R15, A6, A7, A10, F8 |
+| `render.ts` — `formatDealerUpcard`, `renderPlayerTurn` | F2 (invented format), R6, R12, R15 |
+| `render.ts` — `renderStandings` | F6 (invented format) |
+| `cli.ts` — `parseArgs` | R1, R2, A3, F8 |
+| `cli.ts` — `parsePlayerAction`, `parseAnotherRound` | F2, F6 |
+| `deck-source.ts` — `HttpDeckSource` | R1, R3, A9, F10 (timeout) |
+| `deck-source.ts` — `RetryingDeckSource` | F10 (bounded retry) |
+| `deck-source.ts` — `FixedDeckSource`, `fixedDeckIn` | X5's reproducible run; R4 through `parseDeck` |
+| `table.ts` — all of it | F6 |
+| `main.ts` — the session loop | R1, R2, R15, A3, A9, F6 |
+| `non-empty.ts` | no rule — X2's guarantee that a table has a seat |
+
 ## Types
 
 The card types are **derived from the schema that validates them**, rather than declared alongside
@@ -81,6 +116,68 @@ it is what the branch's own constraint leaves.
 `Suit` and `Rank` resolve to string union types rather than enums. Unions are erasable, which
 `erasableSyntaxOnly` in `tsconfig.json` requires; TypeScript `enum` emits a runtime object and Node
 cannot strip it.
+
+### Utility types: what this codebase uses, and what it turned down
+
+*(X6, `backlog-exploration`.)* `Record` was the only utility type here for a long time. X6 went
+through the rest, and the survey is worth as much as the one edit it produced: *"I know `Pick` and
+chose against it here"* is a better answer than never having reached for it.
+
+**In use**
+
+| Type | Where | What it buys |
+|---|---|---|
+| `Readonly<T>` | `Card = Readonly<z.infer<typeof CardSchema>>` in `card.ts` | one wrapper at the source makes every card deeply read-only, so no `Readonly<>` is needed at a single call site (X1) |
+| `Record<K, V>` | `RANK_VALUES`, `SUIT_LETTERS` in `card.ts` | an exhaustive key map — adding a rank to `RankSchema` fails to compile until the new rank is given a value |
+| `z.infer<T>` | the card types in `card.ts` | the validator and the type stay one artefact |
+
+**`satisfies`, and the premise that turned out to be false.** X6 was planned around this comparison:
+
+```ts
+const RANK_VALUES: Record<Rank, number> = { … }           // exhaustive; RANK_VALUES.A is `number`
+const RANK_VALUES = { … } satisfies Record<Rank, number>  // exhaustive; RANK_VALUES.A is `11`
+```
+
+The second line is wrong, and compiling it is how that was found. `satisfies` supplies a *contextual
+type* to the literal it checks, and a contextual `number` widens `11` to `number` exactly as an
+annotation does. Plain `satisfies` changes nothing here: same keys, same value types, same errors.
+
+`as const satisfies Record<Rank, number>` is the combination that works, and `as const` does all of
+the work — it fixes the literal as written, so the properties keep their literal types **and become
+`readonly`**. The second half is what earned the change, and it is not what the task went looking
+for. `RANK_VALUES.A = 1` compiled before and does not now: two module-level lookup tables were the
+last mutable state in `src/`, the one corner X1's immutability sweep never reached.
+
+The literal types themselves buy nothing, which is worth stating rather than dressing up. `cardValue`
+returns `number` and `formatCard` builds a `string`, so `11` and `"H"` are discarded a line after
+they are recovered. They are free and strictly more information; no caller spends them.
+
+**`as const` on the schema arrays, named and not used.** The suits and ranks are written *inline*
+into `z.enum(...)` for the same reason `as const` exists: hoisted to a plain `const`,
+`["HEARTS", …]` is a `string[]`, and Zod would infer `Suit` as `string` rather than the four-member
+union. `const SUITS = [...] as const; z.enum(SUITS)` is the other way to say it and typechecks
+identically. They stay inline because nothing else in the program reads a suits array, and a name
+with no second consumer is a name to keep in step for nothing.
+
+**Turned down, with the reason**
+
+- **`Pick<PlayerTurn, "dealer" | "players">` for `LiveTable` (`render.ts`).** `LiveTable` is almost
+  exactly that shape, and `Pick` would re-establish in one line the coupling that was deliberately
+  cut when `renderPlayerTurn` stopped taking a whole round. It would also tie `active` to whatever
+  the round calls it — and the round calls it a `number`, where the formatter wants the participant.
+- **`Record<Outcome, number>` for `payout` (`table.ts`).** Strictly worse after X3: a lookup table
+  loses the place where each outcome's reasoning is written down, and it loses `assertNever`'s error
+  naming the member nobody handled.
+- **`Omit`, `Exclude`, `Extract`.** Nothing here is defined by subtraction. The nearest candidate — a
+  retryable subset of `DeckFetchFailure` in `deck-source.ts` — is better served by the exhaustive
+  `switch` X5 built, which forces a decision on every failure mode added later.
+- **`ReturnType`, `Parameters`, `Awaited`, `NonNullable`.** Tools for describing functions somebody
+  else declared. Every type here is declared before it is used.
+- **`Partial`, `Required`.** X3 removed the only optional field on the branch
+  (`Participant.outcome`) by splitting the type in two. Re-introducing optionality in order to
+  require it away again would undo that.
+- **Template-literal types** — `formatCard` returning `` `${SuitLetter}${Rank}` `` is the one that
+  fits. Ruled out by `CLAUDE.md`, and it would put R4's alphabet in a second place.
 
 ## Decisions worth defending
 
@@ -302,6 +399,40 @@ too — `dealerPlays` was the one function that had to copy in order to get a mu
 was already copying for correctness. X4 removed that: `Hand.add` returns the next hand, so the deal
 and the dealer's loop reassign a binding instead of pushing onto an array, and the copy is fused into
 the operation the way `DeckCursor.draw` already fused it into a draw.
+
+**`src/` carries no comments (X6).** *(`backlog-exploration` only.)* Every comment in every
+`src/*.ts` file was removed in the last session: 2176 lines became 799, and nearly all of the 1377
+that went were prose. The reasoning did not go anywhere — it is in this document, in
+`docs/TASKS.md`'s session records, and unchanged on `main`, which is the frozen submission and still
+carries all of it.
+
+The honest accounting, since this reverses a rule the repo states elsewhere:
+
+- **What it costs is locality.** An argument standing next to the code it governs is read by
+  whoever is standing there; the same argument in a document is read by whoever goes looking. That
+  is a real loss and no amount of cross-referencing quite repairs it. The requirement map above is
+  the part of it that was cheapest to rebuild, and is the only part that was rebuilt.
+- **What it buys is that the code is now visible.** `game.ts` was 659 lines of which 449 were
+  comment; it is 205 lines now, and the whole of the round — deal, turn, dealer, settle — fits on
+  two screens. Several of the deleted paragraphs argued for constructs whose *point* was that the
+  compiler now states the rule, which made them the second copy of a claim the code already makes.
+- **It is a branch decision, not a general one.** `main` is a graded artefact read once by somebody
+  with no context; this branch is a workshop read repeatedly by the person who wrote it. The two
+  want different densities, and only one of them is being submitted.
+
+**Unreachable branches are handled, not asserted.** Two of them, and neither is dead code by
+accident. `parseDeck` in `card.ts` checks `result.error.issues.at(0)` for `undefined` — a failed Zod
+parse always carries at least one issue, but `noUncheckedIndexedAccess` types it as optional and the
+alternative is a `!` that puts the invariant back into prose. `activePlayer` in `game.ts` does the
+same for `players.at(active)`: `game.ts` never builds a turn past the last seat, and no type on that
+field can say so. Both throw rather than silently proceeding. The third of the family is
+`assertNever` in `table.ts`, which is the same idea with the compiler doing the checking.
+
+**A `for` loop rather than a `reduce`, in `hand.ts`.** In the author's words, kept from the comment
+that used to sit on `score`: *"I originally had a reduce function in here but I replaced with a for
+loop as it's closer to my latest commercial experience which is in Go. I have mostly done this for
+the purpose of the interview as it's something I know — but otherwise, in the job, I would have no
+problem with more declarative-style programming."*
 
 ## Testing strategy
 

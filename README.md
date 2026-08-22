@@ -5,8 +5,9 @@
 > **You are on `backlog-exploration`, not the submission.** `main` is the submission and is
 > unchanged. This branch is a workshop: it takes the game past the brief (backlog items F1–F6, F8
 > and F10 have landed) and is now being used to work through TypeScript concepts deliberately. It has
-> **no tests**, no session transcripts, and no task or audit documents — all removed on purpose, so
-> the typecheck is the only gate. Everything the notes below describe still exists on `main`.
+> **no tests**, no session transcripts, no task or audit documents, and since X6 **no comments in
+> `src/`** — all removed on purpose, so the typecheck is the only gate and the code is read as code.
+> Everything the notes below describe still exists on `main`, comments included.
 
 ## Razvan's Notes
 
@@ -155,6 +156,13 @@ that proves it. They were removed on this branch because the work it does is mov
 the type system* — a session is judged by whether the compiler now catches what a comment used to
 assert — which makes the typecheck a coherent gate. The trade is real and worth naming: behaviour is
 verified by running the program, not by a suite.
+
+**There are no comments here either, since X6.** All 1350-odd lines of them came out of `src/`, and
+what they argued now lives in [`docs/DESIGN.md`](docs/DESIGN.md) — decisions under *Decisions worth
+defending*, and the `// R7`-style tags rebuilt as a *Requirement map*. That reframes the sentence
+above rather than contradicting it: the measure is still whether a construct turns prose into a
+compile error, but the prose it has to beat is now a paragraph in a document. What is genuinely lost
+is having the argument stand where the reader is standing, and `DESIGN.md` says so.
 
 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) is `main`'s gate and is left alone: it runs
 `npm run typecheck` and `npm test` on pushes to `main` and on pull requests, with the end-to-end

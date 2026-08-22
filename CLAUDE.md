@@ -115,7 +115,7 @@ Learned the hard way in session 01 — do not re-learn these.
 past the brief (F1–F6, F8, F10) and is now working through TypeScript concepts one session at a time,
 each with a functional excuse from the backlog where one exists.
 
-Three conventions from `main` are **suspended here**, deliberately rather than by neglect:
+Four conventions from `main` are **suspended here**, deliberately rather than by neglect:
 
 - **No tests.** `npm run typecheck` is the only gate; `npm test` and the E2E tier are gone, and so
   is `docs/AUDIT.md`. Several sessions are about moving a check *out* of a test and into the type
@@ -123,15 +123,24 @@ Three conventions from `main` are **suspended here**, deliberately rather than b
 - **No session transcripts.** `AI_CONVERSATION.md` and `docs/conversation/` were deleted; commits
   carry code and doc changes only.
 - **No requirement-to-test audit**, for the same reason: there is nothing left for it to point at.
+- **No comments in `src/` (X6).** Every one was removed — 2176 lines of TypeScript became 799. Do
+  not add them back, and do not treat a bare function as one that needs documenting. Reasoning goes
+  to `docs/DESIGN.md`: decisions under *Decisions worth defending*, rule-to-code traceability under
+  *Requirement map*, which is what replaces the `// R7` tags the code used to carry. The cost is
+  locality and it is stated in `DESIGN.md` rather than hidden; `main` still carries every comment,
+  and `main` is what gets submitted.
 
 `docs/TASKS.md` is *not* suspended — it is rewritten. It now holds **X0–X6**, one TypeScript concept
 per session, each with a functional excuse from the backlog where one exists. Mark a task landed
 there as part of the commit that lands it.
 
-What is *not* suspended: reasoning is still written down next to the code it governs, with the same
-honesty about cost. A session that finds a construct cost more than it bought says so — a reversal
-is a result, not a failure. And a session that adds a construct without deleting a comment has
-probably not earned it.
+What is *not* suspended: reasoning is still written down, with the same honesty about cost — in
+`docs/` now rather than next to the code. A session that finds a construct cost more than it bought
+says so; a reversal is a result, not a failure. The selection test survives X6 with its wording
+changed: it used to be *a construct that deletes a comment has earned its place*, and it is now
+*a construct that turns a paragraph of `DESIGN.md` into a check the compiler makes has earned its
+place*. Same test, one indirection further away, and X6's own edit is the example — `as const` on
+the two lookup tables closed the last mutable state in `src/`.
 
 ## Working conventions
 

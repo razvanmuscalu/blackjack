@@ -24,6 +24,12 @@ So each task names the comments it is expected to retire. **A session that adds 
 deleting a comment has probably not earned it** — that is the honest finding to report, not a
 failure to hide. A reversal is a result.
 
+**X6 ended that game by clearing the board.** The comments are gone from `src/` — all of them, not
+the ones a construct had earned — so the tally below is a record of five sessions rather than a
+scoreboard anything can still be added to. The test itself survives with its wording changed: a
+construct now earns its place by turning a paragraph of `DESIGN.md` into a check the compiler makes.
+One indirection further away, and the same question.
+
 Backlog items get picked up on the way (F9, F10), because a concept introduced with a functional
 excuse is easier to defend than one introduced to be shown. **X3 and X4 are the exceptions that
 qualify that rule.** X3 was planned with F11 riding along, F11 was built and then reverted, and the
@@ -57,7 +63,7 @@ found with `grep`.
 
 ```
 X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6
- ✅    ✅    ✅    ✅    ✅    ✅   survey
+ ✅    ✅    ✅    ✅    ✅    ✅    ✅
 ```
 
 Strictly linear, and the order is load-bearing twice: X1's `readonly` is what makes X4's `Hand` a
@@ -549,43 +555,129 @@ printf 'stand\nn\n' | node src/main.ts 'deck:[{"suit":"SPADES","value":"7"},
 
 ---
 
-## X6 — Utility types: `satisfies`, `as const`, and two declined
+## X6 — `satisfies`, `as const`, and the end of the comments ✅ landed
 
 **Concept.** The `satisfies` operator, `as const`, and why an annotation and a satisfaction differ.
-Plus a short survey of the utility types this codebase does and does not want.
+Plus the survey of utility types this codebase does and does not want, which was the other half of
+the plan, and the prose reckoning X3 and X4 both deferred to *"the place to look at the branch's
+total prose with the whole thing in view"*.
 
-**Scope.** `card.ts`, and comments in `render.ts` and `table.ts`.
+**Scope as planned.** `card.ts`, and comments in `render.ts` and `table.ts`. **Scope as built.**
+`card.ts`, every other file in `src/`, and four documents. The task asked a question about prose and
+got an answer bigger than the task.
 
-**Why.** `Record` is already here twice, with the reasoning written out: annotating `RANK_VALUES:
-Record<Rank, number>` means *"the compiler then rejects this object if a rank is missing, so adding a
-rank to RankSchema forces a value to be chosen for it"*. That exhaustiveness costs the literal types
-— `RANK_VALUES.A` is `number`, not `11`.
+### What landed, in the code
+
+Two lines, and neither is the line the plan wrote:
 
 ```ts
-const RANK_VALUES: Record<Rank, number> = { ... }           // exhaustive; A is `number`
-const RANK_VALUES = { ... } satisfies Record<Rank, number>  // exhaustive; A is `11`
+const RANK_VALUES = { … } as const satisfies Record<Rank, number>;
+const SUIT_LETTERS = { … } as const satisfies Record<Suit, string>;
 ```
 
-Same utility type either way. **Annotation versus satisfaction is the whole lesson**, and it is
-worth applying to both `RANK_VALUES` and `SUIT_LETTERS` so the comparison is visible in one diff.
+**The plan's premise was false, and compiling it is how that was found.** X6 was written around this
+comparison, quoted from its own task description:
 
-**Also.** `as const` is the other half of a story `card.ts` already half-tells — the suit and rank
-arrays are written inline into `z.enum(...)` because *"`z.enum(someStringArray)` would infer `string`
-rather than the union"*. The comment should end up naming both mechanisms.
+```ts
+const RANK_VALUES: Record<Rank, number> = { … }           // exhaustive; A is `number`
+const RANK_VALUES = { … } satisfies Record<Rank, number>  // exhaustive; A is `11`
+```
 
-**Declined, and recorded as such** — this half of the task matters as much as the edits:
+The second line does not do that. `satisfies` supplies a **contextual type** to the literal it is
+checking, and a contextual `number` widens `11` to `number` exactly as an annotation does. Plain
+`satisfies` changes *nothing* here — same keys, same value types, same errors — which would have
+been a change made for a reason that was not true. **Annotation versus satisfaction was billed as
+the whole lesson; the real lesson is that satisfaction alone does not buy what it is famous for.**
 
-- `LiveTable` in `render.ts` is exactly `Pick<PlayerTurn, ...>`, and should not be. Its comment
-  spends a paragraph explaining that the formatter deliberately does not depend on a round; `Pick`
-  would re-establish that coupling in one line. *"I know `Pick` and chose against it here"* is the
-  better answer.
-- `payout` in `table.ts` could be `Record<Outcome, number>` instead of a `switch`. After X3 closes
-  that switch with `assertNever`, the lookup table is strictly worse: it loses the place where each
-  outcome's reasoning is written down.
+`as const satisfies` is the combination that works, and `as const` is doing all the work: it fixes
+the literal as written, so the properties keep their literal types **and become `readonly`**.
 
-**Depends on.** X3 for the `payout` argument. Otherwise independent, and can be pulled forward.
+**What actually earned the change was the `readonly`, not the literals.** `RANK_VALUES.A = 1`
+compiled before this session and does not now. Two module-level lookup tables were the last mutable
+state in `src/` — the one corner X1's immutability sweep never reached, because X1 went through the
+types that flow between modules and these two are neither passed nor returned. So X6 does pass the
+branch's own test after all, and on a hole nobody had noticed rather than on the one it went looking
+for. The literal types themselves are free and unspendable: `cardValue` returns `number` and
+`formatCard` builds a `string`, so `11` and `"H"` are discarded a line after they are recovered.
 
----
+**`as const` on the schema arrays: named, not used.** The suits and ranks stay written inline into
+`z.enum(...)`. Hoisting them to a plain `const` makes them `string[]` and collapses `Suit` to
+`string`; `as const` fixes that and typechecks identically to the inline form. It stays inline
+because nothing else in the program reads a suits array. Recorded in `DESIGN.md` rather than built.
+
+### What landed, in the documents
+
+- **The utility-type survey**, in `DESIGN.md` under *Types* — three in use, six turned down with a
+  reason each, including the two this task was told to decline. `Pick<PlayerTurn, …>` for
+  `LiveTable` would re-establish the coupling `render.ts` deliberately cut, and `Record<Outcome,
+  number>` for `payout` is strictly worse than the switch X3 closed with `assertNever`.
+- **A requirement map**, in `DESIGN.md` under *Modules* — which code answers which R, A or F. This
+  is new, and it is the bill for the strip: `docs/AUDIT.md` did the job on `main` and went with the
+  tests, and the `// R7`-style tags in the code were the last link left. It was rebuilt by
+  extracting every ID from the comments before they were deleted, not from memory.
+- **Three decisions absorbed** into *Decisions worth defending*: the no-comments convention itself
+  with its costs, the *handled rather than asserted* convention and both branches it covers, and the
+  author's `for`-loop-over-`reduce` note from `hand.ts`, kept verbatim because it is in his voice
+  rather than the repo's.
+- **`CLAUDE.md`** gains a fourth suspended convention, so the next session does not dutifully
+  re-comment everything, and **`README.md`**'s banner and testing note say what changed.
+
+### The strip, and its numbers
+
+Every comment in every `src/*.ts` file. **2176 lines became 799**, and nearly all of the 1377 lines
+that went were prose. `game.ts` went from 659 lines to 205, `render.ts` from 254 to 64, `deck-source.ts` from 343
+to 167. Not a trim pass — a removal, asked for in exactly those terms.
+
+**What it costs is locality**, and that is the whole of the cost worth arguing about. An argument
+standing next to the code it governs is read by whoever is standing there; the same argument in
+`DESIGN.md` is read by whoever goes looking. No amount of cross-referencing quite repairs that. The
+requirement map is the part that was cheapest to rebuild and the only part rebuilt.
+
+**What it buys is that the code is visible.** The whole of the round — deal, turn, dealer, settle —
+now fits on two screens of `game.ts`. A fair share of the deleted paragraphs were arguing for
+constructs whose *point* was that the compiler had taken the claim over, which made the paragraph
+the second copy of something the code already said. X3 billed 139 comment lines against 44 removed
+and X4 billed 170 against 68; both deferred the reckoning here, and the reckoning is that the
+running total was never going to come down one trim pass at a time.
+
+**It is a branch decision, not a general one**, and the distinction is the defensible part. `main`
+is a graded artefact read once by somebody with no context and still carries every comment.
+`backlog-exploration` is a workshop read repeatedly by the person who wrote it. Only one of them is
+being submitted.
+
+### What it cost
+
+- **The prose bill, inverted.** Every earlier session added net prose to `src/`. This one removed
+  1377 lines from it and added about 280 to `docs/`, `README.md` and `CLAUDE.md`. That is the first negative ratio on the branch
+  and it is not a virtue — it is a different filing system.
+- **`DESIGN.md` is now load-bearing in a way it was not.** It was a document you could skip; the
+  requirement map means it is the only place the R-to-code link exists on this branch. A stale entry
+  there is now a worse failure than a stale comment was, and nothing checks it. `main` has
+  `AUDIT.md` and a suite; this branch has a table and a habit.
+- **Two `X6 is where this gets revisited` promises came due at once**, and were answered by deleting
+  the thing rather than by judging it paragraph by paragraph. Worth being honest that this is a
+  blunter answer than X3 and X4 were expecting when they deferred it.
+
+### Verified rather than asserted
+
+- **Eight type-level claims compiled in a scratch file**, and they are what redirected the task:
+  `PLAIN.A` is `number` under plain `satisfies` (fails as `11`), `CONSTED.A` is `11` under `as const
+  satisfies`, a missing rank fails, an unknown key fails, `ANNOTATED.A = 1` and `PLAIN.A = 1` both
+  compile while `CONSTED.A = 1` does not, a computed `TABLE[someRank]` is still a `number`, and
+  `z.enum` collapses a hoisted array to `string` without `as const` but not with it.
+- **Thirteen scripted sessions, byte-identical before and after.** Pinned against HEAD first, using
+  X5's `deck:` fixed decks so nothing touches the network: a plain stand, three seats, `A,A` scoring
+  12 (F1), a hit into a bust, a push, two rounds (F6), a dealer natural, a bad answer costing no
+  card, a bad suit, a `deck:` argument that is not JSON, a missing field, an empty deck (A8), and an
+  unreachable endpoint (A9, stderr and exit 1). stdout, stderr and exit code compared for each.
+- **`npm run typecheck` clean** at every step, and the strip's diff audited mechanically: outside
+  `card.ts`, `src/` shows deletions only.
+- The comments were removed with the TypeScript parser rather than a regex — the first attempt used
+  the scanner, which derails at the first template literal with a substitution and silently stops
+  finding comments. It stripped `card.ts` down to `formatCard` and then quietly gave up, which is
+  the sort of failure that passes a typecheck and would have been found by nothing else here.
+
+**Depends on.** X3, for the `payout` argument.
 
 ## Considered and left out
 
