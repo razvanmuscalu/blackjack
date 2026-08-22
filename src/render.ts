@@ -1,11 +1,7 @@
 import { formatCard } from "./card.ts";
-import {
-  type DealerUpcard,
-  type Participant,
-  type RoundResult,
-  type SettledPlayer,
-} from "./game.ts";
+import { type DealerUpcard } from "./dealer.ts";
 import { type Hand } from "./hand.ts";
+import { type Participant, type RoundResult, type SettledPlayer } from "./round.ts";
 import { type Seat } from "./table.ts";
 
 const FIELD_SEPARATOR = " | ";

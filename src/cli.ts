@@ -1,4 +1,4 @@
-import { type PlayerAction } from "./game.ts";
+import { type PlayerAction } from "./round.ts";
 import { type NonEmptyArray } from "./non-empty.ts";
 
 const DEFAULT_DECK_URL = "https://sandbox.getunleash.io/blackjack/shuffle";

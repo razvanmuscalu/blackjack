@@ -1,5 +1,6 @@
-import { type Outcome, type RoundResult } from "./game.ts";
 import { mapNonEmpty, type NonEmptyArray } from "./non-empty.ts";
+import { type Outcome } from "./outcome.ts";
+import { type RoundResult } from "./round.ts";
 
 export type House = {
   readonly stake: number;

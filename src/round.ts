@@ -1,17 +1,16 @@
 import { type Card } from "./card.ts";
+import { DEALER_NAME, Dealer, type DealerUpcard } from "./dealer.ts";
+import { DeckCursor } from "./deck.ts";
 import { Hand } from "./hand.ts";
 import { type NonEmptyArray } from "./non-empty.ts";
+import { decideOutcome, type Outcome } from "./outcome.ts";
 
-const DEALER_NAME = "Dealer";
-const DEALER_STANDS_AT = 17;
 const CARDS_PER_HAND = 2;
 
 export type Participant = {
   readonly name: string;
   readonly hand: Hand;
 };
-
-export type Outcome = "win" | "lose" | "push";
 
 export type SettledPlayer = Participant & { readonly outcome: Outcome };
 
@@ -24,34 +23,6 @@ export type PlayerAction = "hit" | "stand";
 
 export type Round = LiveRound | SettledRound;
 
-export class DeckCursor {
-  #deck: readonly Card[];
-  #drawn: number;
-
-  constructor(deck: readonly Card[], drawn = 0) {
-    this.#deck = deck;
-    this.#drawn = drawn;
-  }
-
-  draw(): [Card, DeckCursor] {
-    const card = this.#deck.at(this.#drawn);
-    if (card === undefined) {
-      throw new DeckExhaustedError(this.#deck.length);
-    }
-    return [card, new DeckCursor(this.#deck, this.#drawn + 1)];
-  }
-}
-
-export class DeckExhaustedError extends Error {
-  readonly deckSize: number;
-
-  constructor(deckSize: number) {
-    super(`deck exhausted: the round needed more than the ${deckSize} cards supplied`);
-    this.name = "DeckExhaustedError";
-    this.deckSize = deckSize;
-  }
-}
-
 export class SettledRound {
   readonly result: RoundResult;
 
@@ -60,14 +31,8 @@ export class SettledRound {
   }
 }
 
-export type DealerUpcard = {
-  readonly name: string;
-  readonly shown: readonly Card[];
-  readonly hidden: number;
-};
-
 export class LiveRound {
-  #dealer: Participant;
+  #dealer: Dealer;
   #acted: readonly Participant[];
   #remaining: NonEmptyArray<Participant>;
   #cursor: DeckCursor;
@@ -75,7 +40,7 @@ export class LiveRound {
   private constructor(
     acted: readonly Participant[],
     remaining: NonEmptyArray<Participant>,
-    dealer: Participant,
+    dealer: Dealer,
     cursor: DeckCursor,
   ) {
     this.#dealer = dealer;
@@ -85,8 +50,7 @@ export class LiveRound {
   }
 
   get dealerUpcard(): DealerUpcard {
-    const { name, hand } = this.#dealer;
-    return { name, shown: hand.cards.slice(0, 1), hidden: hand.cards.slice(1).length };
+    return this.#dealer.upcard;
   }
 
   get active(): Participant {
@@ -98,27 +62,21 @@ export class LiveRound {
   }
 
   static deal(deck: readonly Card[], playerNames: readonly string[]): Round {
+    let players: readonly Participant[] = playerNames.map((name) => participant(name, new Hand()));
+    let dealer = Dealer.seated();
     let cursor = new DeckCursor(deck);
 
-    const playerHands: readonly { readonly name: string; hand: Hand }[] =
-      playerNames.map((name) => ({ name, hand: new Hand() }));
-    let dealerHand = new Hand();
-    for (let round = 0; round < CARDS_PER_HAND; round += 1) {
-      for (const player of playerHands) {
-        const [card, afterPlayer] = cursor.draw();
-        player.hand = player.hand.add(card);
-        cursor = afterPlayer;
-      }
-      const [dealerCard, afterDealer] = cursor.draw();
-      dealerHand = dealerHand.add(dealerCard);
-      cursor = afterDealer;
+    for (let pass = 0; pass < CARDS_PER_HAND; pass += 1) {
+      [players, cursor] = dealToEach(players, cursor);
+      [dealer, cursor] = dealer.draw(cursor);
     }
 
-    const players = playerHands.map(({ name, hand }) => participant(name, hand));
-    const dealer = participant(DEALER_NAME, dealerHand);
-
-    if (dealerHand.isBlackjack()) {
-      return new SettledRound({ dealer, players: allLose(players) });
+    if (dealer.isBlackjack()) {
+      const [hand] = dealer.playOut(cursor);
+      return new SettledRound({
+        dealer: participant(DEALER_NAME, hand),
+        players: allLose(players),
+      });
     }
 
     return LiveRound.#advance([], players, dealer, cursor);
@@ -134,9 +92,8 @@ export class LiveRound {
   }
 
   #hit(): Round {
-    const [card, cursor] = this.#cursor.draw();
     const [active, ...later] = this.#remaining;
-    const played = participant(active.name, active.hand.add(card));
+    const [played, cursor] = dealTo(active, this.#cursor);
     if (played.hand.isBust()) {
       return LiveRound.#advance([...this.#acted, played], later, this.#dealer, cursor);
     }
@@ -151,7 +108,7 @@ export class LiveRound {
   static #advance(
     acted: readonly Participant[],
     remaining: readonly Participant[],
-    dealer: Participant,
+    dealer: Dealer,
     cursor: DeckCursor,
   ): Round {
     const [active, ...later] = remaining;
@@ -163,44 +120,37 @@ export class LiveRound {
 
   static #dealerPlays(
     players: readonly Participant[],
-    dealerAtDeal: Participant,
+    dealerAtDeal: Dealer,
     cursorAtTurn: DeckCursor,
   ): SettledRound {
-    let cursor = cursorAtTurn;
-    let dealerHand = dealerAtDeal.hand;
+    const [dealerHand] = dealerAtDeal.playOut(cursorAtTurn);
 
-    while (dealerHand.score < DEALER_STANDS_AT) {
-      const [card, next] = cursor.draw();
-      dealerHand = dealerHand.add(card);
-      cursor = next;
-    }
-
-    const dealer = participant(DEALER_NAME, dealerHand);
     return new SettledRound({
-      dealer,
-      players: players.map((player) => withOutcome(player, decideOutcome(player, dealer))),
+      dealer: participant(DEALER_NAME, dealerHand),
+      players: players.map((player) => withOutcome(player, decideOutcome(player.hand, dealerHand))),
     });
   }
 }
 
-function decideOutcome(player: Participant, dealer: Participant): Outcome {
-  if (player.hand.isBust()) {
-    return "lose";
-  }
-  if (player.hand.isBlackjack()) {
-    return "win";
-  }
-  if (dealer.hand.isBust()) {
-    return "win";
+function dealTo(player: Participant, cursor: DeckCursor): [Participant, DeckCursor] {
+  const [card, next] = cursor.draw();
+  return [participant(player.name, player.hand.add(card)), next];
+}
+
+function dealToEach(
+  players: readonly Participant[],
+  cursor: DeckCursor,
+): [readonly Participant[], DeckCursor] {
+  const dealt: Participant[] = [];
+  let next = cursor;
+
+  for (const player of players) {
+    const [afterDraw, moved] = dealTo(player, next);
+    dealt.push(afterDraw);
+    next = moved;
   }
 
-  if (player.hand.score > dealer.hand.score) {
-    return "win";
-  }
-  if (player.hand.score < dealer.hand.score) {
-    return "lose";
-  }
-  return "push";
+  return [dealt, next];
 }
 
 function allLose(players: readonly Participant[]): readonly SettledPlayer[] {

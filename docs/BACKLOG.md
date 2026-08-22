@@ -41,7 +41,7 @@ chooses each time.
 inlined rule — plus an input channel in `main.ts`. The seam keeps the core pure by making the
 *caller* supply the impurity; the current fixed rule becomes one implementation of it, and the
 existing tests keep working by passing a scripted strategy. Worth thinking hardest about, because
-done carelessly it drags I/O into `game.ts`.
+done carelessly it drags I/O into the rules.
 
 ---
 
@@ -53,7 +53,7 @@ different game — this dealer knows the player's total and plays to beat it.
 
 **Why deferred.** R13 is explicit and unambiguous. This is a rules change, not a fix.
 
-**What it changes.** The dealer loop in `src/game.ts`. Small on its own, but it makes ties reachable
+**What it changes.** The dealer loop in `src/dealer.ts` (`src/game.ts` before Y1). Small on its own, but it makes ties reachable
 for the first time, so it must land together with F4.
 
 ---
@@ -122,7 +122,7 @@ one X3 reached about F11 below: `Hand` closes a problem of its own (a derived fi
 convention), so it needed no functional excuse, and attaching a feature to a change that already
 justifies itself is scope rather than justification. The thing double-down *would* have bought is
 still true and still waiting: it is the first rule in the game that reads a chip count, which is the
-moment `table.ts`'s *"no rule of blackjack reads a chip count, so `game.ts` does not learn about
+moment `table.ts`'s *"no rule of blackjack reads a chip count, so the rules do not learn about
 money"* has to be re-argued rather than restated. That is a session's worth of design on its own.
 
 ---
@@ -157,7 +157,7 @@ It was removed as scope rather than because it failed, and three findings surviv
   argument and returning the deck to use, `ShoeDeckSource` held nothing at all: the leftover cards
   lived in `main.ts`'s session loop, which was already carrying a table of chips from round to round.
   *"Whatever component owns multi-round state"* is that loop, and the deck source is only the policy.
-- **It needs one thing from `game.ts` that is not there.** A shoe has to know how much of a deck a
+- **It needs one thing from `round.ts` that is not there.** A shoe has to know how much of a deck a
   round spent. `LiveRound` carries its `DeckCursor`; `SettledRound` does not, and giving it one —
   plus a `remaining` getter on `DeckCursor` — is the real cost of this item. The alternative is
   counting the cards that ended up in hands, which is true today by convention and would break

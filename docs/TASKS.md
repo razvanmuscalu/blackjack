@@ -43,11 +43,11 @@ right, and here is why" — provided the why is written into `DESIGN.md`.
 | # | Finding | Task |
 |---|---|---|
 | 1 | `Table.settle` pairs seats to players **by array index**, and pays zero on a miss | **Y2** |
-| 2 | `game.ts` carries four responsibilities and has grown to 216 lines | **Y1** |
-| 3 | `Participant`/`RoundResult` are bags acted on by free functions — promote, or accept as DTOs? | **Y1** |
-| 4 | `LiveRound.deal` mutates `player.hand` in a local loop | **Y1** |
+| 2 | `game.ts` carries four responsibilities and has grown to 216 lines | **Y1** — closed |
+| 3 | `Participant`/`RoundResult` are bags acted on by free functions — promote, or accept as DTOs? | **Y1** — closed, as records |
+| 4 | `LiveRound.deal` mutates `player.hand` in a local loop | **Y1** — closed |
 | 5 | `RetryingDeckSource` inspects `DeckFetchError`, so it is not generic over `DeckSource` | **Y3** |
-| 6 | `Hand.score` is a field while `isBust()` is a method; `DeckExhaustedError` lives away from its kin | **Y1**, **Y3** |
+| 6 | `Hand.score` is a field while `isBust()` is a method; `DeckExhaustedError` lives away from its kin | **Y1** — second half closed; **Y3** |
 
 ## Conditions of done, every task
 
@@ -86,7 +86,29 @@ independent of both and is last only because it is the smallest.
 
 ---
 
-## Y1 — Break up `game.ts`, and settle what `Participant` is
+## Y1 — Break up `game.ts`, and settle what `Participant` is — **landed**
+
+**What it decided.** All four seams taken: `deck.ts`, `outcome.ts`, `dealer.ts`, and `game.ts`
+renamed `round.ts`. `Participant`, `SettledPlayer` and `RoundResult` stay **records**, with
+`participant`/`withOutcome` as their only constructors — the argument is in `DESIGN.md` under
+*`Participant` is a record, and that is a decision rather than an omission*, and turns on a fact
+worth knowing cold: a TypeScript class is structurally typed too unless it has a `#` field, so
+promoting buys no nominal identity. `decideOutcome` narrowed to `(player: Hand, dealer: Hand)`.
+
+**Two deviations from the plan below, both recorded rather than quiet.** `outcome.ts` did *not* take
+the settling helpers — they build a `SettledPlayer`, so it would have put a cycle in the module
+graph `CLASS-DIAGRAM.md` §2 claims does not exist. And the dealer got a **class**, not the module
+this task guessed at: `Dealer` holds `#hand`, publishes only `upcard`, and has one exit — `playOut`,
+which is the dealer's turn. That is the same test `Participant` failed, answered the other way, and
+the pair is the session's result: *what earns a class is something to defend.*
+
+**Evidence.** Sixteen scripted scenarios pinned before the change and diffed byte-for-byte after —
+stdout, stderr and exit code separately, all identical. A scratch file of seven `@ts-expect-error`
+claims (private constructor, no accessor for the dealer's hand, `decideOutcome` refusing
+participants, a `Dealer` not being a `Participant`) compiled with the positives beside them. One of
+the eight claims first written was **false** — `upcard.shown[1]` is a legal expression that yields
+`undefined` rather than a type error — and was rewritten to the claim that actually holds: the hole
+card leaves as a count, never as a card. That is what compiling the claims is for.
 
 **The finding.** `game.ts` holds four responsibilities: the initial deal, turn order, dealer play,
 and outcome decision — plus the deck cursor and its error, which belong to none of them. Inside it,
@@ -248,6 +270,13 @@ Small, and it belongs here because Y3 is the light session:
   getters.** Same kind of question, two shapes. Pick one rule, write it in `DESIGN.md`, apply it
   across the four classes. The codebase leans property-like for queries, so `Hand` is the outlier —
   but "no rule, just consistency within a class" is also a defensible answer if argued.
+
+  Y1 added a fifth class and, deliberately, a fifth data point rather than a decision: `Dealer` has
+  `get upcard` beside `isBlackjack()`. The getter is forced — `render.ts` matches `LiveRound`
+  structurally as a `LiveTable`, so `dealerUpcard` cannot become a method — and `isBlackjack()`
+  mirrors the `Hand` method it delegates to. Both defensible, inconsistent within one class, and
+  left that way on purpose so this task decides it once for all five rather than Y1 deciding it
+  quietly for one.
 - **`Hand.score` is a `readonly` field while `cards` is a getter.** This one is probably already
   right — `score` is computed once in the constructor, `cards` on demand, and from outside both read
   identically, which is the point. Confirm and document rather than change.

@@ -7,7 +7,7 @@ import {
   fixedDeckIn,
   type DeckSource,
 } from "./deck-source.ts";
-import { LiveRound, SettledRound, type RoundResult } from "./game.ts";
+import { LiveRound, SettledRound, type RoundResult } from "./round.ts";
 import { parseAnotherRound, parseArgs, parsePlayerAction } from "./cli.ts";
 import { renderLiveRound, renderResult, renderStandings } from "./render.ts";
 import { Table, type House } from "./table.ts";

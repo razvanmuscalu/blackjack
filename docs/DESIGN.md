@@ -26,7 +26,10 @@ the further out the two impure modules sit, the more of the program is trivially
 |---|---|---|
 | `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
 | `src/hand.ts` | `score`, `isBlackjack`, `isBust` — the `Hand` class that owns all three (X4) | pure |
-| `src/game.ts` | `LiveRound` and `SettledRound`, the two states a round can be in (X7), and the `Participant`/`RoundResult` types they produce | pure |
+| `src/round.ts` | `LiveRound` and `SettledRound`, the two states a round can be in (X7), and the `Participant`/`RoundResult` types they produce — turn order and nothing else, since Y1 | pure |
+| `src/deck.ts` | `DeckCursor` and `DeckExhaustedError` (Y1) — a position in a dealt deck | pure |
+| `src/dealer.ts` | `Dealer`, `DealerUpcard`, `DEALER_NAME` (Y1) — who the dealer is, when they stop drawing, and what they show | pure |
+| `src/outcome.ts` | `Outcome` and `decideOutcome` (Y1) — the comparison rules, over two hands | pure |
 | `src/render.ts` | `renderResult` | pure |
 | `src/cli.ts` | `parseArgs` | pure |
 | `src/table.ts` | `Seat`, `House`, and the `Table` class that owns the seats (X7) — chips across rounds (F6) | pure |
@@ -34,12 +37,16 @@ the further out the two impure modules sit, the more of the program is trivially
 | `src/deck-source.ts` | `DeckSource` and its three implementations — the one network call (X5) | **I/O** |
 | `src/main.ts` | wiring, stderr, exit codes | **I/O** |
 
-Seven of nine modules are pure. Data flows one way and never loops back:
+Ten of twelve modules are pure. Data flows one way and never loops back:
 
 ```
-argv → parseArgs → DeckSource → parseDeck → playRound → renderResult → stdout
-       (cli)       (deck-source) (card)      (game)      (render)      (main)
+argv → parseArgs → DeckSource → parseDeck → LiveRound.deal → renderResult → stdout
+       (cli)       (deck-source) (card)      (round)          (render)      (main)
 ```
+
+`deck.ts` and `deck-source.ts` are neighbours with different jobs, and the names are close enough to
+say which is which: `deck-source.ts` is *where a deck comes from*, `deck.ts` is *where you are in
+one*.
 
 ### Requirement map
 
@@ -58,12 +65,14 @@ comment.
 | `hand.ts` — `score`, `Hand.score` | R5, F1 (a departure from A1, and the only one) |
 | `hand.ts` — `isBust` | R11 |
 | `hand.ts` — `isBlackjack` | R7 |
-| `game.ts` — `LiveRound.deal`'s deal | R6, F5 (round the table, not down it), F8 |
-| `game.ts` — `LiveRound.deal`'s early settle | R7, R8, A4 |
-| `game.ts` — `LiveRound.apply`, `#hit`, `#advance` | R10, R11, R12, F8 (a bust advances the seat) |
-| `game.ts` — `#dealerPlays` | R13, F3 (stands at 17), R12 |
-| `game.ts` — `decideOutcome` | R7, R11, R13, F3, F4, F8 |
-| `game.ts` — `DeckCursor`, `DeckExhaustedError` | A2, A8 |
+| `round.ts` — `LiveRound.deal`, `dealTo`, `dealToEach` | R6, F5 (round the table, not down it), F8 |
+| `round.ts` — `LiveRound.deal`'s early settle | R7, R8, A4 |
+| `round.ts` — `LiveRound.apply`, `#hit`, `#advance` | R10, R11, R12, F8 (a bust advances the seat) |
+| `round.ts` — `#dealerPlays` | R12 (the dealer's turn comes after every seat has acted) |
+| `dealer.ts` — `Dealer.playOut`, `DEALER_STANDS_AT` | R13, F3 (stands at 17) |
+| `dealer.ts` — `Dealer.upcard`, `#hand` | R6 (the hole card), F2 |
+| `outcome.ts` — `decideOutcome` | R7, R11, R13, F3, F4, F8 |
+| `deck.ts` — `DeckCursor`, `DeckExhaustedError` | A2, A8 |
 | `render.ts` — `formatParticipant`, `renderResult` | R15, A6, A7, A10, F8 |
 | `render.ts` — `formatDealerUpcard`, `renderLiveRound` | F2 (invented format), R6, R12, R15 |
 | `render.ts` — `renderStandings` | F6 (invented format) |
@@ -290,11 +299,11 @@ the input array untouched, so a test can reuse a deck fixture across cases. On `
 `DeckCursor`'s `#drawn` (X1) and the fixture argument is on credit with the rest of the suite; the
 bounds check and the untouched input are unchanged.
 
-**The result types are declared in `game.ts`.** `Participant` and `RoundResult` live with the
-function that constructs them rather than in a shared `types.ts`. `render.ts` and `main.ts` import
-them from there, which is the honest direction of the dependency: they consume a round's result, and
-nothing else in the program produces one. A types module would add a file that owns no behaviour and
-that every other module has to depend on.
+**The result types are declared in `round.ts`** (`game.ts` before Y1)**.** `Participant` and
+`RoundResult` live with the function that constructs them rather than in a shared `types.ts`.
+`render.ts` and `main.ts` import them from there, which is the honest direction of the dependency:
+they consume a round's result, and nothing else in the program produces one. A types module would
+add a file that owns no behaviour and that every other module has to depend on.
 
 `src/non-empty.ts` (X2, on `backlog-exploration`) is not that file, and the difference is the test
 this decision was really making. It owns behaviour — `mapNonEmpty` is the only way to get a
@@ -449,7 +458,7 @@ argument and returning the next one. That is a class written out longhand, and `
   instead of quietly mis-attributing a card, which is a different class of failure from the index
   bug and a much easier one to notice.
 
-**`Table` owns the seats, and `game.ts` cannot learn about money (X7).** `openTable`, `settleBets`
+**`Table` owns the seats, and the rules cannot learn about money (X7).** `openTable`, `settleBets`
 and `tableIsOpen` became `Table.open`, `Table.settle` and `Table.isOpen`, over a private
 `NonEmptyArray<Seat>`. Two arguments, one of which is really a rescue:
 
@@ -457,10 +466,16 @@ and `tableIsOpen` became `Table.open`, `Table.settle` and `Table.isOpen`, over a
   blackjack reads a chip count, so `game.ts` does not learn about money"* — and X6 deleted it with
   the rest, leaving it quoted only in `BACKLOG.md`'s F7 and `TASKS.md`'s X4, neither of which is
   where a reader would look for it. X7 turns it into structure rather than restoring the sentence:
-  `table.ts` imports `RoundResult` and `Outcome` from `game.ts`, `game.ts` imports nothing from
+  `table.ts` imports `RoundResult` and `Outcome` from the rules, the rules import nothing from
   `table.ts`, and the arrow is one-way because the seats live on this side of it. F7 (double down) is
   still the first rule that would make it be re-argued, since a double is a bet decision taken inside
   a turn.
+
+  *Y1 sharpened the import rather than changing the direction.* `RoundResult` now comes from
+  `round.ts` and `Outcome` from `outcome.ts`, so the two things `table.ts` needs arrive from the two
+  modules that own them instead of from one module that owned everything. The claim it makes is
+  narrower and therefore stronger: the wagering layer depends on *who played and how it came out*,
+  not on the round's machinery.
 - **The non-emptiness stops being re-threaded.** With a private constructor, `NonEmptyArray<Seat>` is
   a fact about a `Table` rather than a type every signature between `parseArgs` and `isOpen` has to
   carry. `Table.names` is the visible win: `main.ts` used to write `seats.map(seat => seat.name)`,
@@ -534,6 +549,23 @@ Three details worth defending:
   `renderLiveRound(turn)` compiles with no annotation. A method would type as a function-valued
   property, `LiveTable` would have to declare a callback into the round, and X7's structural-typing
   finding would have been spent to buy nothing.
+
+**Y1 moved this guarantee down a level, and that is what earned `Dealer` its class.** The masking
+above was a property of `LiveRound`: the round held a `Participant` privately and chose to publish
+only part of it. True while nobody else holds a dealer — but *the round* was the thing keeping the
+secret, and concealment is not a fact about turn order. `Dealer` now holds `#hand`, publishes
+`upcard`, and has exactly one exit: `playOut(cursor)` returns the full `Hand`, after drawing to 17.
+So the only way to see the dealer's cards is to play the dealer's turn, which is precisely the moment
+R6 stops applying. `LiveRound`'s `#dealer` privacy stays as a second lock rather than the only one.
+
+This is the pair of decisions in Y1 worth being able to say in one breath, because they look
+contradictory and are not. `Participant` was **declined** a class in the same session, on the grounds
+that wrapping a `Hand` in an object whose every method forwards buys nothing. `Dealer` wraps a `Hand`
+and forwards `isBlackjack()` — and gets the class anyway, because it does something `Participant`
+never does: it **withholds**. The test is not *does this type have behaviour*, it is *does this type
+have something to defend*. A `#` field is the only thing in TypeScript that genuinely cannot be
+reached from outside, so a type whose whole job is concealment is exactly the case where a class is
+the mechanism and not the decoration.
 
 **`PlayerTurn` was renamed to `LiveRound`.** *(`backlog-exploration` only.)* The old name described a
 move; the object is a round — it holds the dealer, every player and the cursor, and it outlives each
@@ -620,6 +652,106 @@ that used to sit on `score`: *"I originally had a reduce function in here but I 
 loop as it's closer to my latest commercial experience which is in Go. I have mostly done this for
 the purpose of the interview as it's something I know — but otherwise, in the job, I would have no
 problem with more declarative-style programming."*
+
+*(Y1 applied the same preference to `dealToEach`, which had the same choice to make: a fold over the
+dealing passes, or a loop with a local accumulator. It is a loop, for the reason above.)*
+
+**`game.ts` was a name for "everything not yet placed" (Y1).** *(`backlog-exploration` only.)* At 216
+lines it held four responsibilities — the initial deal, turn order, the dealer's play, and the
+outcome decision — plus the deck cursor and its error, which belong to none of them. The name never
+said what was in it, and a file whose name is a category rather than a subject will accept anything.
+It became four, and the test applied to each was *can this be read alone and understood as one rule?*
+
+- **`deck.ts`** takes `DeckCursor` and `DeckExhaustedError`. A position in a dealt deck is not a rule
+  of the round; it sits between `card.ts` and the round exactly where `deck-source.ts` sits beside
+  it. This also puts the error back with its kin: `DeckParseError` lives in the module that throws
+  it and so does `DeckFetchError`, and now so does this one.
+- **`outcome.ts`** takes `Outcome` and `decideOutcome`, and the signature narrowed on the way:
+  `(player: Hand, dealer: Hand)` rather than two `Participant`s. That is the real gain and it is not
+  "smaller file" — **these rules were reading a field they do not use.** Nothing about comparing two
+  totals depends on whose they are, and the file now imports `hand.ts` and nothing else. Someone
+  auditing R7–R11 can read it without meeting a single other concept.
+- **`dealer.ts`** takes the draw-to-17 loop, `DEALER_STANDS_AT`, `DEALER_NAME` and the upcard. It is
+  the seam that had to be argued rather than assumed, and the argument is under *the dealer's hole
+  card* above. One side-effect worth naming: `DEALER_STANDS_AT` is no longer exported by anything.
+  It had been a round-visible constant that only the dealer's own loop ever read.
+- **`round.ts`** keeps what is left, which is turn order and the types the round produces — and
+  which is now what the file is called.
+
+*The risk, stated because it is real:* four files out of 216 lines is a plausible over-split, and the
+honest check is per file rather than in aggregate. Each of the three new ones answers the read-alone
+test with a sentence; `round.ts` is the one that would have failed it before and passes now. A fifth
+seam was available — pulling `Participant`/`SettledPlayer`/`RoundResult` into a `participant.ts` —
+and was declined, because it would be a file of types owning no behaviour, which *The result types
+are declared in `round.ts`* already rejects.
+
+*The seam inside `outcome.ts` that was declined:* `TASKS.md` proposed it take the settling helpers
+(`withOutcome`, `allLose`) as well. They build a `SettledPlayer`, which is a round type, so
+`outcome.ts` would import types from `round.ts` while `round.ts` imported values back — values along
+one arrow, types along the other. Go makes that a compile error outright; TypeScript allows it, and
+`verbatimModuleSyntax` even erases the type-only half at runtime so nothing would break. It was
+declined anyway, because `CLASS-DIAGRAM.md` claims *"the arrows never cycle"* and that document is
+now the thing this series of tasks is measured against. A cycle the compiler tolerates is still a
+cycle in the drawing.
+
+**`Participant` is a record, and that is a decision rather than an omission (Y1).**
+*(`backlog-exploration` only.)* The audit's question was *promote these to classes, or accept them as
+DTOs deliberately* — and the answer is accept, with the constructor functions (`participant`,
+`withOutcome`) remaining the only way one is built and living beside the type they build. Three
+reasons, and the second is the one a Java reflex gets wrong about TypeScript:
+
+- **It already is a record.** `type Participant = { readonly name: string; readonly hand: Hand }` is
+  the same artefact as Java's `record Participant(String name, Hand hand)` or Go's
+  `type Participant struct { … }` — same fields, same immutability, same compile-time check. The
+  choice was never *typed versus untyped*; it was the Java shape (a record with methods) against the
+  Go shape (a struct plus module-level functions). A struct with package-level functions is a design,
+  not the absence of one.
+- **A TypeScript class is structurally typed too, unless it has a `#` field.** `class Participant {
+  readonly name: string; readonly hand: Hand }` still accepts `{ name, hand }`, because TypeScript
+  compares shapes rather than declarations. So promoting buys **no** nominal identity — no
+  "you cannot fake one of these" — without inventing private state the type does not need. This is
+  worth knowing cold: it is the single most common wrong assumption carried in from Java, and it is
+  why `Dealer` (which does have a `#` field, for a reason) is not the same case.
+- **X4's bar.** What earns a class here is *a derived value that could drift* — `Hand` computes
+  `score` in its constructor and the two can never disagree. `Participant` has nothing to keep in
+  step, so `withCard`, `isBust` and `settle` would each be a one-line forward to `Hand`, and
+  "what does this class defend?" would have no answer. `RoundResult`'s invariant is *every player has
+  an outcome*, and the type already says that.
+
+*The door this leaves open, deliberately:* Y2 has to decide what a seat's identity is, and a `#`
+field is the only unforgeable thing in the language. If that identity needs to be unforgeable, some
+class will hold it — but it will be minted by `table.ts` and merely *carried* by a `Participant`,
+which does not reopen this decision.
+
+**The deal assigns nothing after construction (Y1).** `LiveRound.deal` used to build
+`readonly { name, hand: Hand }[]` and reassign `player.hand` once per card — the one lapse in an
+otherwise total immutability discipline (*Immutability is `readonly`, not `Object.freeze`* above),
+and one the type had to be widened to permit. It is now two functions:
+
+```ts
+function dealTo(player: Participant, cursor: DeckCursor): [Participant, DeckCursor]
+function dealToEach(players: readonly Participant[], cursor: DeckCursor):
+  [readonly Participant[], DeckCursor]
+```
+
+and the deal reads as the rule it implements — one card to each player in seat order, then one to
+the dealer, twice:
+
+```ts
+for (let pass = 0; pass < CARDS_PER_HAND; pass += 1) {
+  [players, cursor] = dealToEach(players, cursor);
+  [dealer, cursor] = dealer.draw(cursor);
+}
+```
+
+Two things this was careful about. **Draw order is behaviour** — R3 and F5 send the cards round the
+table rather than down it, so any rewrite that reorders the loop changes which card lands where;
+sixteen scripted runs were pinned before the change and diffed byte-for-byte after, stdout, stderr
+and exit code separately. And **no index was introduced to do it**: the tempting version keeps one
+array of hands and writes `hands[seat]`, which reintroduces exactly the lookup X7 spent a session
+removing (*Unreachable branches are handled, not asserted*). `dealTo` reuses the existing
+`participant` constructor, and `#hit` now calls it too — the deal and a hit were already the same
+operation, and only one of them said so.
 
 ## Testing strategy
 
