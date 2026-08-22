@@ -26,11 +26,11 @@ the further out the two impure modules sit, the more of the program is trivially
 |---|---|---|
 | `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
 | `src/hand.ts` | `score`, `isBlackjack`, `isBust` — the `Hand` class that owns all three (X4) | pure |
-| `src/game.ts` | `playRound`, and the `Participant`/`RoundResult` types it produces | pure |
+| `src/game.ts` | `PlayerTurn` and `SettledRound`, the two states a round can be in (X7), and the `Participant`/`RoundResult` types they produce | pure |
 | `src/render.ts` | `renderResult` | pure |
 | `src/cli.ts` | `parseArgs` | pure |
-| `src/table.ts` | `Seat`, `openTable`, `settleBets`, `tableIsOpen` — chips across rounds (F6) | pure |
-| `src/non-empty.ts` | `NonEmptyArray<T>`, `mapNonEmpty` (X2) | pure |
+| `src/table.ts` | `Seat`, `House`, and the `Table` class that owns the seats (X7) — chips across rounds (F6) | pure |
+| `src/non-empty.ts` | `NonEmptyArray<T>`, `mapNonEmpty` (X2) — the active player's guarantee too, since X7 | pure |
 | `src/deck-source.ts` | `DeckSource` and its three implementations — the one network call (X5) | **I/O** |
 | `src/main.ts` | wiring, stderr, exit codes | **I/O** |
 
@@ -58,10 +58,10 @@ comment.
 | `hand.ts` — `score`, `Hand.score` | R5, F1 (a departure from A1, and the only one) |
 | `hand.ts` — `isBust` | R11 |
 | `hand.ts` — `isBlackjack` | R7 |
-| `game.ts` — `startRound`'s deal | R6, F5 (round the table, not down it), F8 |
-| `game.ts` — `startRound`'s early settle | R7, R8, A4 |
-| `game.ts` — `hit`, `advance` | R10, R11, R12, F8 (a bust advances the seat) |
-| `game.ts` — `dealerPlays` | R13, F3 (stands at 17), R12 |
+| `game.ts` — `PlayerTurn.deal`'s deal | R6, F5 (round the table, not down it), F8 |
+| `game.ts` — `PlayerTurn.deal`'s early settle | R7, R8, A4 |
+| `game.ts` — `PlayerTurn.apply`, `#hit`, `#advance` | R10, R11, R12, F8 (a bust advances the seat) |
+| `game.ts` — `#dealerPlays` | R13, F3 (stands at 17), R12 |
 | `game.ts` — `decideOutcome` | R7, R11, R13, F3, F4, F8 |
 | `game.ts` — `DeckCursor`, `DeckExhaustedError` | A2, A8 |
 | `render.ts` — `formatParticipant`, `renderResult` | R15, A6, A7, A10, F8 |
@@ -73,8 +73,8 @@ comment.
 | `deck-source.ts` — `RetryingDeckSource` | F10 (bounded retry) |
 | `deck-source.ts` — `FixedDeckSource`, `fixedDeckIn` | X5's reproducible run; R4 through `parseDeck` |
 | `table.ts` — all of it | F6 |
-| `main.ts` — the session loop | R1, R2, R15, A3, A9, F6 |
-| `non-empty.ts` | no rule — X2's guarantee that a table has a seat |
+| `main.ts` — the session loop, `HOUSE` | R1, R2, R15, A3, A9, F6 (the stake and starting chips) |
+| `non-empty.ts` | no rule — X2's guarantee that a table has a seat, and X7's that a turn has an active player |
 
 ## Types
 
@@ -112,6 +112,11 @@ a `render.test.ts` asserting the printed total against the printed hand is a per
 hold two fields together — the guarantee lives in the suite. This branch deleted the suite, so the
 same guarantee has to live in the type or nowhere. The class is not better design in the abstract;
 it is what the branch's own constraint leaves.
+
+**Extended by X7 on `backlog-exploration`.** `PlayerTurn` and `SettledRound` are no longer type
+declarations at all — they are classes, and `Round` is the union of the two. The record types above
+that they are built from (`Participant`, `RoundResult`, `SettledPlayer`, `Outcome`) are unchanged
+and stay plain declarations, for the reason given: nothing validates them.
 
 `Suit` and `Rank` resolve to string union types rather than enums. Unions are erasable, which
 `erasableSyntaxOnly` in `tsconfig.json` requires; TypeScript `enum` emits a runtime object and Node
@@ -278,7 +283,9 @@ dealer, check blackjack, player draws, dealer draws — so the function can be r
 
 **Drawing is explicit, not clever.** The deck is consumed via an index into the array rather than by
 mutation or destructuring. A `drawn` counter makes A8 (exhaustion) a single bounds check and keeps
-the input array untouched, so a test can reuse a deck fixture across cases.
+the input array untouched, so a test can reuse a deck fixture across cases. On `backlog-exploration` that counter is
+`DeckCursor`'s `#drawn` (X1) and the fixture argument is on credit with the rest of the suite; the
+bounds check and the untouched input are unchanged.
 
 **The result types are declared in `game.ts`.** `Participant` and `RoundResult` live with the
 function that constructs them rather than in a shared `types.ts`. `render.ts` and `main.ts` import
@@ -293,6 +300,13 @@ a place to put things. Two modules need it, `cli.ts` and `table.ts`, and neither
 `cli.ts` makes the guarantee and `table.ts` spends it. A shared module is the right answer when the
 alternative is one of two peers importing from the other in the wrong direction; it is the wrong
 answer when it exists so that types can be somewhere.
+
+X7 added a third importer, `game.ts`, and it is the one that justifies the module in retrospect. In
+`cli.ts` and `table.ts`, `NonEmptyArray` records a fact about the command line — somebody is sitting
+at the table. In `game.ts` it holds the active player as the head of `#remaining`, which makes "there
+is always someone whose turn it is" a property of the type rather than a bounds check, and makes the
+transition to the dealer's turn the only way to stop having one. A type that started as an argument
+guard became the shape of a game rule.
 
 **The dealer's loop has one condition, not two.** R13 gives the dealer two ways to stop — strictly
 ahead of the player, or bust — and the code tests only the first:
@@ -368,6 +382,125 @@ defending about it:
   command line, which the program could not do before, because the endpoint reshuffles every call.
   The testability half of the argument is on credit until the suite comes back.
 
+**A round is two classes and a union (X7).** `Round` is `PlayerTurn | SettledRound`, both of them
+classes with private constructors, and the entry point is a static: `PlayerTurn.deal(deck, names)`.
+Before X7 the same two states were record types and the operations on them were exported free
+functions — `startRound`, `applyPlayerAction`, `activePlayer` — each taking the state as its first
+argument and returning the next one. That is a class written out longhand, and `DeckCursor` (X1) and
+`Hand` (X4) had already made the same move. Four things are worth defending:
+
+- **One `Round` class would have been a reversal.** The obvious shape is a single class with
+  `apply` and a `result`, and it does not survive contact with X3's split: `result` becomes
+  `RoundResult | undefined` and `active` becomes optional, so `main.ts` goes back to checking a
+  field the compiler used to guarantee. That is the exact trade this branch exists to run in the
+  other direction. Two classes keep the union, and the union is the sealing.
+- **The discriminator is the class, not a `status` field.** The `status: "player-turn" | "settled"`
+  tags are gone; `round instanceof SettledRound` narrows, and the negative branch is a `PlayerTurn`.
+  One representation of one fact instead of two that can drift. The limit is real and worth saying
+  out loud in an interview before being asked: `instanceof` narrowing rides on prototype identity,
+  so it does not survive a serialisation boundary — a round through `structuredClone`, a cache, or a
+  wire would narrow to the wrong arm or to neither. There is no such boundary here; the program is
+  one process and a round never outlives it. If F9 ever parks a round between rounds, the tag comes
+  back. This is also the other end of X3's finding — that write-up recorded `isSettled`'s `in`-check
+  as the disorienting part coming from sealed hierarchies in Java and Scala, and `instanceof` is the
+  one place where TypeScript does give that shape back.
+- **The private constructor is what forced the static.** TypeScript's `private` is class-scoped, not
+  module-scoped, so a free `startRound` sitting next to the class in the same file could not call
+  `new PlayerTurn(...)`. Keeping the constructor private meant moving the factory inside, and a
+  union type alias cannot hold a static — there is no `Round.start`. So it lands on one arm and reads
+  slightly off: `PlayerTurn.deal` can return a `SettledRound`, because a dealer blackjack settles the
+  round before anyone acts. That awkwardness is the price of the invariant, paid knowingly. (Worth
+  noting the constructor modifier is erasable, unlike the parameter properties `erasableSyntaxOnly`
+  rejects — `private constructor` is a type-level modifier, `constructor(private x: T)` is a runtime
+  assignment TypeScript would have to synthesise.)
+- **What it bought, concretely — and it took two attempts, which is the useful part.** The first
+  shape kept `players` and `#seat` and *added* the resolved `active` alongside them, because
+  `#advance` already had to look the player up and could hand the value to the constructor instead
+  of discarding it. That deleted `activePlayer`'s throw (see *Unreachable branches* above) at the
+  price of a constructor taking two parameters that had to agree: `seat: 1, active: Bjorn` when
+  `players[1]` is Astrid typechecks, and would prompt one seat while playing another's cards. A
+  private constructor *contains* that — one caller, four lines away, same class — but containment is
+  not elimination, and this branch's whole test is that a compiler check beats a careful caller.
+
+  The second shape stops storing an index at all. `PlayerTurn` holds `#acted` (seats that have
+  finished) and `#remaining: NonEmptyArray<Participant>` (the active player, then those still to
+  act); `active` is `#remaining[0]`, a `Participant` rather than `Participant | undefined` because a
+  literal index into `readonly [T, ...T[]]` is exempt from `noUncheckedIndexedAccess`. There is no
+  index to be wrong, no second copy of the active player to disagree, and no `players.with()`. The
+  check in `#advance` also changes character: it is no longer a bounds test written by choice, it is
+  the only way to obtain a `NonEmptyArray<Participant>` from a possibly-empty one, and deleting it
+  fails to compile.
+
+  Why not derive `active` in the constructor the way `Hand` derives `score`? Because the derivation
+  is `players.at(seat)`, which can be `undefined`, and when it is, the right answer is not a broken
+  turn but *a different class* — the dealer plays, and that is a `SettledRound`. A constructor cannot
+  return a different class, so the decision has to happen before construction. That is the general
+  shape of why some constructors here are private and `Hand`'s is not.
+
+- **The private constructor survives the second shape, on one invariant instead of two.** What went:
+  the seat-versus-active agreement. What stays: `#cursor` must be positioned past every card already
+  in a hand, which no type says and which `DeckCursor`'s public constructor makes reachable — a
+  caller could pair dealt hands with a cursor at zero and the next `hit` would deal a duplicate card,
+  silently. What is weakened rather than gone: `#acted` and `#remaining` should be disjoint and in
+  seat order. Any pair is representable, so this is not zero — but a duplicate renders visibly twice
+  instead of quietly mis-attributing a card, which is a different class of failure from the index
+  bug and a much easier one to notice.
+
+**`Table` owns the seats, and `game.ts` cannot learn about money (X7).** `openTable`, `settleBets`
+and `tableIsOpen` became `Table.open`, `Table.settle` and `Table.isOpen`, over a private
+`NonEmptyArray<Seat>`. Two arguments, one of which is really a rescue:
+
+- **The rule about money had lost its home.** `table.ts` used to carry a comment — *"no rule of
+  blackjack reads a chip count, so `game.ts` does not learn about money"* — and X6 deleted it with
+  the rest, leaving it quoted only in `BACKLOG.md`'s F7 and `TASKS.md`'s X4, neither of which is
+  where a reader would look for it. X7 turns it into structure rather than restoring the sentence:
+  `table.ts` imports `RoundResult` and `Outcome` from `game.ts`, `game.ts` imports nothing from
+  `table.ts`, and the arrow is one-way because the seats live on this side of it. F7 (double down) is
+  still the first rule that would make it be re-argued, since a double is a bet decision taken inside
+  a turn.
+- **The non-emptiness stops being re-threaded.** With a private constructor, `NonEmptyArray<Seat>` is
+  a fact about a `Table` rather than a type every signature between `parseArgs` and `isOpen` has to
+  carry. `Table.names` is the visible win: `main.ts` used to write `seats.map(seat => seat.name)`,
+  which silently degrades to `string[]` one call short of the deal. Routing it through `mapNonEmpty`
+  keeps the guarantee, which is what `non-empty.ts` was built for.
+
+- **The rules are injected, because otherwise the class is lying about its name.** The first version
+  of `Table` kept `STAKE = 10` and `STARTING_CHIPS = 100` as module consts, and the argument for that
+  was about namespacing — a `static readonly Table.STAKE` is a class used as a namespace, which is
+  not a check the compiler makes. That argument was answering the wrong question. The problem was
+  never where to *put* the constants, it was that a class called `Table` silently decided what a
+  table costs: `Table` might as well have been called `OneHundredStakeTable`. `STARTING_CHIPS` was
+  the mild case, read once at construction; `STAKE` was the real one, read by `payout` and `isOpen`,
+  so it was in the behaviour rather than the initial state and no amount of moving construction to
+  the caller would have shifted it.
+
+  So both became one `House` — `{ stake, startingChips }` — passed to `Table.open` and stored on the
+  table. `table.ts` now contains no numbers. Three things are worth defending about the shape:
+
+  - **`House` is a type, not a class.** Two numbers and no behaviour; a class would be the ceremony
+    this branch keeps rejecting. It is declared in `table.ts` beside `Seat`, for the reason given
+    above — types live with what consumes them, not in a shared types module.
+  - **The default lives in `main.ts`**, next to `DECK_TIMEOUT_MS`, `DECK_ATTEMPTS` and
+    `DECK_RETRY_DELAY_MS`, because it is the same category of thing: a policy for one run, composed
+    at the edge. Leaving the default in `table.ts` would have put the numbers back exactly where the
+    objection found them. It is written `const HOUSE: House = { … }` rather than with `satisfies` —
+    nothing needs the literal types `10` and `100` preserved, only the shape checked, which is the
+    case X6's entry describes as the annotation's.
+  - **The house is stored, not passed per call.** `settle(result, house)` and `isOpen(house)` would
+    have worked and would have left `Table` holding only seats — but they would also have allowed
+    round three to run at a different stake from round one. Storing it at `open` and carrying it
+    through every `settle` makes the rules fixed for a session by construction. That is the one
+    structurally load-bearing part of this change; the rest is honesty about what the class is.
+
+  What it does not do is make the stake configurable from the command line. That would be new
+  `parseArgs` surface and new failure modes for a knob nothing has asked for; what this buys is that
+  adding it later is a small change rather than a reshape.
+
+The honest limit of the whole edit is that `settle` still pairs seats to players by array index and
+still carries the `undefined` branch X2 left there. Closing it means threading `NonEmptyArray` through
+`game.ts`, which X2 considered and declined on the record; a class around the seats does not change
+that argument.
+
 **`main.ts` sets `process.exitCode` rather than calling `process.exit()`.** Writes to stdout are
 asynchronous when it is a pipe or a file, and `process.exit()` tears the process down without
 waiting for a queued write to drain — truncated output, visible only once someone pipes it. Setting
@@ -420,13 +553,24 @@ The honest accounting, since this reverses a rule the repo states elsewhere:
   with no context; this branch is a workshop read repeatedly by the person who wrote it. The two
   want different densities, and only one of them is being submitted.
 
-**Unreachable branches are handled, not asserted.** Two of them, and neither is dead code by
+**Unreachable branches are handled, not asserted.** One of them, and it is not dead code by
 accident. `parseDeck` in `card.ts` checks `result.error.issues.at(0)` for `undefined` — a failed Zod
 parse always carries at least one issue, but `noUncheckedIndexedAccess` types it as optional and the
-alternative is a `!` that puts the invariant back into prose. `activePlayer` in `game.ts` does the
-same for `players.at(active)`: `game.ts` never builds a turn past the last seat, and no type on that
-field can say so. Both throw rather than silently proceeding. The third of the family is
-`assertNever` in `table.ts`, which is the same idea with the compiler doing the checking.
+alternative is a `!` that puts the invariant back into prose. It throws rather than silently
+proceeding. The other of the family is `assertNever` in `table.ts`, which is the same idea with the
+compiler doing the checking.
+
+*(X7, `backlog-exploration`.)* There were two, and the second is worth recording because of how it
+went. `activePlayer` in `game.ts` did the same `players.at(seat)` check, on the grounds that
+`game.ts` never builds a turn past the last seat and no type on that field could say so. That was
+true of a turn whose active seat was a number. X7 made it a `Participant`, so the branch is not
+handled better — it does not exist. The pattern generalises: an unreachable branch is often a
+signal that a value was reduced to an index somewhere upstream and has to be looked up again.
+
+X7 then demonstrated the second half of that sentence on itself. Holding the resolved `Participant`
+*beside* the index removed the branch but left the two able to disagree; removing the index — the
+active player is now the head of a `NonEmptyArray` — is what removed the possibility. Stop
+re-deriving the value, then stop having the index.
 
 **A `for` loop rather than a `reduce`, in `hand.ts`.** In the author's words, kept from the comment
 that used to sit on `score`: *"I originally had a reduce function in here but I replaced with a for

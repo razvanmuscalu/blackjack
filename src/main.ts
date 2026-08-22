@@ -7,23 +7,17 @@ import {
   fixedDeckIn,
   type DeckSource,
 } from "./deck-source.ts";
-import {
-  activePlayer,
-  applyPlayerAction,
-  startRound,
-  type PlayerTurn,
-  type RoundResult,
-} from "./game.ts";
+import { PlayerTurn, SettledRound, type RoundResult } from "./game.ts";
 import { parseAnotherRound, parseArgs, parsePlayerAction } from "./cli.ts";
 import { renderPlayerTurn, renderResult, renderStandings } from "./render.ts";
-import { type NonEmptyArray } from "./non-empty.ts";
-import { openTable, settleBets, tableIsOpen, type Seat } from "./table.ts";
+import { Table, type House } from "./table.ts";
 
 const ACTION_HELP = 'blackjack: answer "hit" or "stand"\n';
 const ANOTHER_ROUND_PROMPT = "another round? ";
 const DECK_TIMEOUT_MS = 5_000;
 const DECK_ATTEMPTS = 3;
 const DECK_RETRY_DELAY_MS = 250;
+const HOUSE: House = { stake: 10, startingChips: 100 };
 
 type Answers = AsyncIterator<string>;
 
@@ -34,10 +28,10 @@ async function main(): Promise<void> {
 
   try {
     const deckSource = deckSourceFor(deckUrl);
-    let seats = openTable(playerNames);
+    let table = Table.open(playerNames, HOUSE);
     do {
-      seats = await playRound(deckSource, seats, answers);
-    } while (tableIsOpen(seats) && (await askAnotherRound(answers)));
+      table = await playRound(deckSource, table, answers);
+    } while (table.isOpen && (await askAnotherRound(answers)));
   } finally {
     prompts.close();
   }
@@ -57,20 +51,21 @@ function deckSourceFor(deckUrl: string): DeckSource {
 
 async function playRound(
   deckSource: DeckSource,
-  seats: NonEmptyArray<Seat>,
+  table: Table,
   answers: Answers,
-): Promise<NonEmptyArray<Seat>> {
+): Promise<Table> {
   const deck = await deckSource.nextDeck();
-  const round = startRound(deck, seats.map((seat) => seat.name));
-  const result = round.status === "settled" ? round.result : await askUntilSettled(round, answers);
-  const settled = settleBets(seats, result);
-  process.stdout.write(renderResult(result) + renderStandings(settled));
+  const round = PlayerTurn.deal(deck, table.names);
+  const result =
+    round instanceof SettledRound ? round.result : await askUntilSettled(round, answers);
+  const settled = table.settle(result);
+  process.stdout.write(renderResult(result) + renderStandings(settled.seats));
   return settled;
 }
 
 async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promise<RoundResult> {
   let turn = playerTurn;
-  process.stderr.write(showTable(turn));
+  process.stderr.write(renderPlayerTurn(turn));
 
   for (;;) {
     const line = await nextAnswer(answers);
@@ -82,23 +77,15 @@ async function askUntilSettled(playerTurn: PlayerTurn, answers: Answers): Promis
     if (action === undefined) {
       process.stderr.write(ACTION_HELP);
     } else {
-      const round = applyPlayerAction(turn, action);
-      if (round.status === "settled") {
+      const round = turn.apply(action);
+      if (round instanceof SettledRound) {
         return round.result;
       }
       turn = round;
     }
 
-    process.stderr.write(showTable(turn));
+    process.stderr.write(renderPlayerTurn(turn));
   }
-}
-
-function showTable(playerTurn: PlayerTurn): string {
-  return renderPlayerTurn({
-    dealer: playerTurn.dealer,
-    players: playerTurn.players,
-    active: activePlayer(playerTurn),
-  });
 }
 
 async function askAnotherRound(answers: Answers): Promise<boolean> {

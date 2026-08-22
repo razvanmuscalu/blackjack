@@ -54,7 +54,7 @@ server.
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Requirements taken from the brief, and the assumptions made where it was silent |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Module layout, types, testing strategy, and the decisions behind them |
 | [`docs/BACKLOG.md`](docs/BACKLOG.md) | Work considered and consciously deferred — F1–F6, F8 and F10 have since landed on this branch |
-| [`docs/TASKS.md`](docs/TASKS.md) | This branch's work, as tasks X0–X6 — one TypeScript concept per session |
+| [`docs/TASKS.md`](docs/TASKS.md) | This branch's work, as tasks X0–X7 — one TypeScript concept per session |
 
 `main`'s version of `docs/TASKS.md` is the MVP breakdown (T1–T6); here it is the exploration plan.
 The requirement-to-test audit (`docs/AUDIT.md`) and the session transcripts (`AI_CONVERSATION.md`,

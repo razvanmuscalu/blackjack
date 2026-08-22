@@ -62,14 +62,16 @@ found with `grep`.
 ## Order and dependencies
 
 ```
-X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6
- ✅    ✅    ✅    ✅    ✅    ✅    ✅
+X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6 ── X7
+ ✅    ✅    ✅    ✅    ✅    ✅    ✅    ✅
 ```
 
-Strictly linear, and the order is load-bearing twice: X1's `readonly` is what makes X4's `Hand` a
-class about *derived data* rather than a second immutability argument, and X3's `assertNever` has to
-land before X6 can argue against replacing that switch with a lookup table. X6 is the short one and
-can be pulled forward if a small session is wanted.
+Strictly linear, and the order is load-bearing three times: X1's `readonly` is what makes X4's `Hand`
+a class about *derived data* rather than a second immutability argument, X3's `assertNever` has to
+land before X6 can argue against replacing that switch with a lookup table, and X7 needs both X3's
+settled/live split (there is nothing to keep as a union without it) and X4's `Hand` (the third class,
+following an arc two classes had already established). X6 is the short one and can be pulled forward
+if a small session is wanted.
 
 ---
 
@@ -678,6 +680,159 @@ being submitted.
   the sort of failure that passes a typecheck and would have been found by nothing else here.
 
 **Depends on.** X3, for the `payout` argument.
+
+---
+
+## X7 — Two classes for the round, and a `Table` for the seats ✅ landed
+
+**Concept.** Classes as the *shape of a state machine* rather than as a home for derived data:
+private constructors, static factories, `#` private methods, and `instanceof` as a discriminator in
+place of a literal tag field — plus, arriving late and turning out to be the load-bearing one, a
+tuple type (`NonEmptyArray`) holding a state's invariant so that no constructor has to. The first task since X6, and the first measured by X6's restated test —
+turning a paragraph of `DESIGN.md` into a check the compiler makes.
+
+**Scope.** `src/game.ts`, `src/table.ts`, `src/main.ts`. `src/render.ts` was expected to need a
+change and did not, which is itself a result — see below. No behaviour changed; eleven scripted runs
+print the same bytes.
+
+**Three passes, and only the first was designed.** The classes went in as planned. The second pass —
+`PlayerTurn` losing its seat index — and the third — `Table` losing its house rules — both came out
+of the code being questioned afterwards, and neither was foreseen. That is the honest shape of the
+session and it is worth recording as such: the plan produced a working design, and reading it aloud
+produced a better one twice.
+
+**What landed.**
+
+- `PlayerTurn` and `SettledRound` are classes; `Round` stays the union of the two and is still the
+  sealing. `startRound` → `PlayerTurn.deal`, `applyPlayerAction` → `turn.apply`, and `hit`, `stand`,
+  `advance`, `dealerPlays` and `activePlayer` went private — the first two as `#` instance methods,
+  the next two as `static #`. `settle` and `turn` folded into constructor calls.
+- The `status` fields are gone. `main.ts` narrows with `round instanceof SettledRound` in both
+  places it used to compare a string.
+- **`PlayerTurn` holds no index at all**, which is the edit the task is really for, and it took two
+  attempts. `#advance` already tested `players.at(seat)` for `undefined` and threw the value away;
+  the first shape handed that value to the constructor as an `active` field, which deleted
+  `activePlayer` and its unreachable branch. The second shape deleted the index too: the class holds
+  `#acted: readonly Participant[]` and `#remaining: NonEmptyArray<Participant>`, `active` is
+  `#remaining[0]`, and `players` is a getter concatenating the two. No `#seat`, no
+  `players.with(index, …)`, no arithmetic. A bust moves a player from the head of `#remaining` to
+  the end of `#acted`, which reads as what F8 actually says.
+- **The bounds check in `#advance` became compulsory.** It is no longer a branch chosen over a `!`;
+  it is the only way to get a `NonEmptyArray<Participant>` out of a possibly-empty one, so deleting
+  it fails to compile. That is the difference between the two shapes and the point of the second.
+- Both constructors are `private`, and after the second shape `PlayerTurn`'s rests on one invariant
+  rather than two: `#cursor` must sit past every card already dealt, which no type states and which
+  `DeckCursor`'s public constructor leaves reachable. `Table`'s is the weaker of the pair, as before.
+- `Table` replaces `openTable`/`settleBets`/`tableIsOpen` over a `NonEmptyArray<Seat>` it owns.
+  `Table.names` routes through `mapNonEmpty`, closing the one place — `seats.map(seat => seat.name)`
+  in `main.ts` — where X2's guarantee was being dropped one call short of the deal.
+- `main.ts` lost `showTable` and four imports (`activePlayer`, `type Seat`, `type NonEmptyArray`, and
+  the two round functions). `src/` is 145 lines added against 154 removed, net −9.
+
+**What became a compiler check.** Three `DESIGN.md` paragraphs, which is the measure this branch now
+uses:
+
+1. **Unreachable branches are handled, not asserted** lost a third of its subject. The entry named
+   `activePlayer` as one of three; X7 deleted the branch rather than improving it, and the entry now
+   says why — an unreachable branch is often the signal that a value was reduced to an index upstream
+   and has to be looked back up.
+2. **"No rule of blackjack reads a chip count, so `game.ts` does not learn about money"** — a comment
+   X6 deleted, surviving only as a quotation in `BACKLOG.md`'s F7 and this file's X4. It is now the
+   one-way import between `table.ts` and `game.ts`, and it finally has an entry of its own in
+   *Decisions worth defending* rather than a home in two documents that were only citing it.
+3. **The `NonEmptyArray<Seat>` invariant** stopped being a type re-threaded through every signature
+   between `parseArgs` and `tableIsOpen`, and became something a private constructor holds.
+4. **`non-empty.ts`'s own entry got its third importer, and its best argument.** In `cli.ts` and
+   `table.ts`, `NonEmptyArray` records a fact about the command line. In `game.ts` it holds the
+   active player as the head of `#remaining`, which makes *there is always someone whose turn it is*
+   a property of the type — and makes the handover to the dealer the only way to stop having one.
+
+**`render.ts` did not change, and that is the finding about structural typing.** `PlayerTurn` exposes
+`players`, `dealer` and `active` as public readonly members, so an instance satisfies `LiveTable`
+structurally and `renderPlayerTurn(turn)` compiles untouched — the private `#seat` and `#cursor` do
+not block assignment *to* a plain object type, only *from* one. `LiveTable` was kept rather than
+replaced by `PlayerTurn`: the renderer needs three fields, not a round, and coming from Java the
+reflex would have been to extract an interface and implement it. TypeScript already had the answer
+and required no declaration at all.
+
+**What it cost.**
+
+- **The first shape was wrong and the review caught it, which is the session's real finding.**
+  Trading a failed lookup for two fields that must agree is not progress — `seat: 1, active: Bjorn`
+  typechecks and plays the wrong person's cards. The private constructor contains that (one caller,
+  same class) without eliminating it, and this branch's test is explicit that a compiler check beats
+  a careful caller. What fixed it was not a better constructor but a better *type*: `NonEmptyArray`
+  now carries what the index was carrying. Worth recording that the smell was legible in the
+  constructor signature — five parameters, two of them redundant — and that a private constructor is
+  good at hiding exactly that kind of smell.
+- **`PlayerTurn.deal` can return a `SettledRound`.** A union type alias cannot hold a static, so
+  there is no `Round.start`, and the factory has to land on one arm. The naming is worse than
+  `startRound` was. It is the price of the private constructor, which is class-scoped in TypeScript
+  rather than module-scoped — a free function beside the class could not have called `new`.
+- **`instanceof` ties narrowing to prototype identity.** No serialisation boundary exists here, so
+  nothing pays for it today; if F9 ever parks a round between rounds, the tag has to come back. Named
+  in `DESIGN.md` rather than left to be discovered.
+- **`Table.settle` still pairs seats to players by array index**, and still carries the `undefined`
+  branch X2 left there. A class around the seats does not touch that argument: closing it means
+  threading `NonEmptyArray` through `game.ts`, which X2 considered and declined on the record. Worth
+  stating plainly — the session did not fix it and was never going to.
+- **`table.ts` grew**, 45 lines to 59, mostly indentation from `settle`'s `mapNonEmpty` moving inside
+  a method. `game.ts` and `main.ts` both shrank.
+- **The third pass bought a design correction, not a compiler check, and should not be dressed as
+  one.** The branch's test is that a construct earns its place by turning a `DESIGN.md` paragraph
+  into a check the compiler makes; `House` does not do that. It earns its place differently — by
+  making a paragraph *true* that had been overstated. `Table` was documented as owning the seats
+  while quietly also owning what a seat costs, and a class whose name claims more than it delivers
+  is a documentation bug with a compiler-shaped hiding place. The one structural gain is real but
+  small: because the house is stored at `open` and carried through `settle`, no call site can change
+  the stake mid-session, which the alternative shape (`settle(result, house)`) would have permitted.
+- The first version of the `STAKE` argument was also wrong, and in an instructive way. It asked
+  *where should the constant live* — module const, or `static readonly Table.STAKE`? — and answered
+  correctly that a class holding a constant is a namespace, not a check. Right answer, wrong
+  question. The problem was not placement, it was that the constant was policy the class never
+  declared.
+
+**Verified rather than asserted.**
+
+- **`private constructor` under `erasableSyntaxOnly` was checked before the shape was committed to**,
+  since `CLAUDE.md` records the flag rejecting parameter properties and says nothing either way about
+  the modifier on a constructor. It compiles: `private constructor` is a type-level modifier that
+  erases, where `constructor(private x: T)` is a runtime assignment TypeScript would have to
+  synthesise. Same probe confirmed `#` fields, `#` methods and `static #` methods.
+- **Nine type-level claims compiled in a scratch file and confirmed to fail**: `new PlayerTurn(...)`
+  and `new Table(...)` from outside (TS2673 on both), `round.result` without narrowing, `turn.active`
+  and `table.seats` assignment (readonly), `Table.open([])`, `turn.apply("double")`, `turn.seat`
+  (the `#` field is not reachable), a plain object annotated as a `PlayerTurn` — the error names the
+  missing `#seat`, `#cursor`, `apply`, `#hit` and `#stand`, which is the nominal typing being nominal
+  — and `const t: PlayerTurn = PlayerTurn.deal(...)`, which is the compiler insisting the settled
+  case be handled. The positive case in the same file compiled: `instanceof SettledRound` narrows,
+  and its `else` branch is a `PlayerTurn` with `apply` on it.
+- **Three tuple-typing claims the second shape rests on**, confirmed rather than assumed: `xs[0]` on
+  `readonly [T, ...T[]]` is `T` and not `T | undefined` (a *literal* tuple index is exempt from
+  `noUncheckedIndexedAccess`, where a computed one is not), `const [head, ...tail] = xs` gives
+  `head: T` and `tail: T[]`, and `[head, ...tail]` contextually typed against a `NonEmptyArray<T>`
+  parameter is accepted while a plain `T[]` is rejected.
+- **The `#advance` guard was deleted to prove it is compulsory.** Without
+  `if (active === undefined)`, `tsc` rejects the constructor call — *"Type `Participant | undefined`
+  is not assignable to type `Participant`"*. In the first shape the equivalent check compiled
+  perfectly well without its branch, which is what made it a convention rather than a check.
+- **A non-default house was run, not asserted.** `Table.open(["Ivar"], { stake: 25, startingChips:
+  50 })` starts at 50, moves by 25 a round, and `isOpen` goes false at 0 while staying true at
+  exactly 25 — all three of the numbers follow the injected house rather than anything left in
+  `table.ts`. Five negative claims alongside it: the house is not optional (`Expected 2 arguments`),
+  a partial house is rejected, an unknown field is rejected, `table.house` is unreachable, and
+  `House`'s fields are readonly.
+- **Eleven scripted sessions, byte-identical before and after**, pinned against HEAD first using X5's
+  `deck:` fixed decks so nothing touches the network: a plain stand, a hit into a bust, three seats,
+  a dealer natural settling at the deal (never entering the input loop), a player natural, two rounds
+  (F6), a push, an unparsed answer costing no card, a short deck (A8), and — added for the second
+  shape, since a bust now moves a player between two lists rather than incrementing an index — a
+  three-seat round where the *first* player busts and the others still act, and one where the
+  *middle* player does. Both confirm seat order survives the move. stdout, stderr and exit code
+  compared separately for each.
+- **`npm run typecheck` clean.**
+
+**Depends on.** X6, and — see *Order and dependencies* — X3 and X4 for the union and the arc.
 
 ## Considered and left out
 

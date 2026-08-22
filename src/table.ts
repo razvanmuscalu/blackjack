@@ -1,34 +1,61 @@
 import { type Outcome, type RoundResult } from "./game.ts";
 import { mapNonEmpty, type NonEmptyArray } from "./non-empty.ts";
 
-export const STAKE = 10;
-const STARTING_CHIPS = 100;
+export type House = {
+  readonly stake: number;
+  readonly startingChips: number;
+};
 
 export type Seat = {
   readonly name: string;
   readonly chips: number;
 };
 
-export function openTable(playerNames: NonEmptyArray<string>): NonEmptyArray<Seat> {
-  return mapNonEmpty(playerNames, (name) => ({ name, chips: STARTING_CHIPS }));
+export class Table {
+  readonly seats: NonEmptyArray<Seat>;
+  #house: House;
+
+  private constructor(seats: NonEmptyArray<Seat>, house: House) {
+    this.seats = seats;
+    this.#house = house;
+  }
+
+  static open(playerNames: NonEmptyArray<string>, house: House): Table {
+    return new Table(
+      mapNonEmpty(playerNames, (name) => ({ name, chips: house.startingChips })),
+      house,
+    );
+  }
+
+  settle(result: RoundResult): Table {
+    return new Table(
+      mapNonEmpty(this.seats, (seat, index) => {
+        const player = result.players.at(index);
+        return {
+          name: seat.name,
+          chips:
+            seat.chips + (player === undefined ? 0 : payout(player.outcome, this.#house.stake)),
+        };
+      }),
+      this.#house,
+    );
+  }
+
+  get names(): NonEmptyArray<string> {
+    return mapNonEmpty(this.seats, (seat) => seat.name);
+  }
+
+  get isOpen(): boolean {
+    return this.seats.every((seat) => seat.chips >= this.#house.stake);
+  }
 }
 
-export function settleBets(seats: NonEmptyArray<Seat>, result: RoundResult): NonEmptyArray<Seat> {
-  return mapNonEmpty(seats, (seat, index) => {
-    const player = result.players.at(index);
-    return {
-      name: seat.name,
-      chips: seat.chips + (player === undefined ? 0 : payout(player.outcome)),
-    };
-  });
-}
-
-function payout(outcome: Outcome): number {
+function payout(outcome: Outcome, stake: number): number {
   switch (outcome) {
     case "win":
-      return STAKE;
+      return stake;
     case "lose":
-      return -STAKE;
+      return -stake;
     case "push":
       return 0;
     default:
@@ -38,8 +65,4 @@ function payout(outcome: Outcome): number {
 
 function assertNever(value: never): never {
   throw new Error(`unreachable: ${String(value)}`);
-}
-
-export function tableIsOpen(seats: NonEmptyArray<Seat>): boolean {
-  return seats.every((seat) => seat.chips >= STAKE);
 }
