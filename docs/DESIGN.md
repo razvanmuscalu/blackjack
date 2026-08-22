@@ -31,14 +31,14 @@ the further out the two impure modules sit, the more of the program is trivially
 | `src/cli.ts` | `parseArgs` | pure |
 | `src/table.ts` | `Seat`, `openTable`, `settleBets`, `tableIsOpen` — chips across rounds (F6) | pure |
 | `src/non-empty.ts` | `NonEmptyArray<T>`, `mapNonEmpty` (X2) | pure |
-| `src/deck-source.ts` | `fetchDeck` — the one network call | **I/O** |
+| `src/deck-source.ts` | `DeckSource` and its three implementations — the one network call (X5) | **I/O** |
 | `src/main.ts` | wiring, stderr, exit codes | **I/O** |
 
 Seven of nine modules are pure. Data flows one way and never loops back:
 
 ```
-argv → parseArgs → fetchDeck → parseDeck → playRound → renderResult → stdout
-       (cli)       (deck-source) (card)     (game)      (render)      (main)
+argv → parseArgs → DeckSource → parseDeck → playRound → renderResult → stdout
+       (cli)       (deck-source) (card)      (game)      (render)      (main)
 ```
 
 ## Types
@@ -241,8 +241,8 @@ trailing newline part of the format, so the module that owns the format emits it
 that `main.ts` must write the string verbatim with `process.stdout.write` — `console.log` would
 append a second.
 
-**`fetchDeck` returns cards, not a decoded body.** The HTTP boundary and the schema boundary are
-the same line, so one function crosses both. The reason is narrower than tidiness: `Response.json()`
+**A deck source returns cards, not a decoded body.** The HTTP boundary and the schema boundary are
+the same line, so one method crosses both. The reason is narrower than tidiness: `Response.json()`
 is typed `any`, not `unknown` — `const leaked: number = await response.json()` compiles silently
 under `strict`. Handing that value straight to `parseDeck(input: unknown)` absorbs it structurally,
 by a signature that already exists. The alternative — returning the decoded body and letting
@@ -250,6 +250,26 @@ by a signature that already exists. The alternative — returning the decoded bo
 annotation, and deleting that annotation would let `any` flow through the whole pipeline without a
 single compiler complaint. A load-bearing annotation that looks decorative is a bad thing to depend
 on.
+
+**The program's one outward edge is an interface (X5).** `DeckSource` has three implementations and
+one of them is a decorator — a retry, wrapping another source — so `main.ts` composes the policy for
+a run out of constructor calls rather than out of branches inside a fetch. Three things are worth
+defending about it:
+
+- **It went where the I/O already was, and nowhere else.** X5 was planned to put a second interface
+  on the other edge — an `Actor` answering hit-or-stand — and that half was built and removed. The
+  reason is worth keeping: a decision seam has exactly one honest implementation in this program, the
+  person at the terminal, and an interface over one implementation is a diagram rather than a design.
+  The round remains a resumable value that `main.ts` drives, which is what F2 chose and what an
+  `Actor` would have quietly started to undo.
+- **The timeout is not a decorator, and could not be.** A retry composes because it is made of whole
+  calls. A timeout has to reach the `fetch` holding the socket, and giving a decorator that reach
+  means putting an `AbortSignal` into `DeckSource`, where the other implementations have no use for
+  one. The part that composes is composed; the rest stays with whoever makes the request.
+- **The usual argument for an interface at an I/O boundary is testability, and this branch has no
+  tests.** `FixedDeckSource` earns its place another way — it makes a run reproducible from the
+  command line, which the program could not do before, because the endpoint reshuffles every call.
+  The testability half of the argument is on credit until the suite comes back.
 
 **`main.ts` sets `process.exitCode` rather than calling `process.exit()`.** Writes to stdout are
 asynchronous when it is a pipe or a file, and `process.exit()` tears the process down without

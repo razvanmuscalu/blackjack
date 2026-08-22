@@ -1,7 +1,7 @@
 // A list that cannot be empty, and the one operation that preserves that.
 //
 // The program's first generic, and the reason it exists is a single sentence that used to be a
-// comment on `CommandLine.playerNames`: *"Never empty: no names means one player"*. `parseArgs`
+// comment on `CommandLine`'s list of players: *"Never empty: no names means one player"*. `parseArgs`
 // guarantees it, `openTable` and `tableIsOpen` depend on it, and until now nothing checked it.
 //
 // A module of its own rather than the shared `types.ts` DESIGN.md argues against — that argument was

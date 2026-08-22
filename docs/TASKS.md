@@ -28,10 +28,12 @@ Backlog items get picked up on the way (F9, F10), because a concept introduced w
 excuse is easier to defend than one introduced to be shown. **X3 and X4 are the exceptions that
 qualify that rule.** X3 was planned with F11 riding along, F11 was built and then reverted, and the
 type work it was meant to justify turned out to justify itself. X4 was offered F7's double-down on
-the same terms and declined it before building it, for the same reason. A concept needs a reason; it
-does not need a feature. Which leaves X5 as the only remaining task carrying backlog items, and
-there they are the point rather than the excuse — a `DeckSource` interface is what F9 and F10 are
-implemented *as*.
+the same terms and declined it before building it, for the same reason. **X5 is the third, and the
+expensive one**: F10 landed as the interface it was planned to land as, and everything else the task
+built — F9's shoe, a bot seat, and the second interface those were reaching for — was built, seen to
+work, and taken back out. What each one found is recorded where it belongs, F9's against F9 in
+`BACKLOG.md`. So no task on this branch ended up carrying a backlog item it needed: a concept needs a
+reason, it does not need a feature, and X5 is the session that had to build the features to be sure.
 
 ## Conditions of done, every task
 
@@ -55,7 +57,7 @@ found with `grep`.
 
 ```
 X0 ── X1 ── X2 ── X3 ── X4 ── X5 ── X6
- ✅    ✅    ✅    ✅    ✅   edges  survey
+ ✅    ✅    ✅    ✅    ✅    ✅   survey
 ```
 
 Strictly linear, and the order is load-bearing twice: X1's `readonly` is what makes X4's `Hand` a
@@ -450,42 +452,98 @@ against the live endpoint.
 
 ---
 
-## X5 — Interfaces at the edges (lands **F9** and **F10**)
+## X5 — `DeckSource`, an interface at the one outward edge (landed **F10**) ✅ landed
 
 **Concept.** `interface` plus implementation classes; dependency inversion; the decorator pattern
 over an interface; structural versus nominal typing, and why a TypeScript `interface` is not Java's.
 
-**Scope.** `deck-source.ts`, `main.ts`, `docs/BACKLOG.md`.
+**Scope as planned.** `deck-source.ts`, `main.ts`, `docs/BACKLOG.md`, and *two* seams. **Scope as
+built.** Those files, and one seam. Three things were built, demonstrated working, and then taken
+back out; each is recorded below rather than quietly dropped, because what they cost to find is the
+part worth keeping.
 
-The largest task, and the one closest to the author's existing Go and Java vocabulary. **Split it
-into two commits if it runs long: `DeckSource` first, `Actor` second.**
+**What landed.**
 
-**Seam 1 — `DeckSource`.** Today `fetchDeck` is a function that performs one GET.
+- `interface DeckSource { nextDeck(): Promise<readonly Card[]> }`. One method, no arguments: a round
+  needs a deck, and where it came from is the caller's business.
+- `HttpDeckSource` — the old `fetchDeck`, method-for-function, plus F10's `AbortSignal.timeout()`.
+- `FixedDeckSource` — an array. Selected from the command line by a `deck:` prefix on the URL
+  argument, whose payload is the endpoint's own JSON so that `parseDeck` stays the only thing in the
+  program that decides what a card is. A short `SA,H10` form was turned down: it needs the inverse of
+  `SUIT_LETTERS`, which is R4's suits written down twice.
+- `RetryingDeckSource` — a decorator. Three attempts, 250ms apart, over the failures a second
+  request can plausibly fix.
+- `deckSourceFor` in `main.ts`, which is where the composition is visible, and one line in
+  `playRound`: `deckSource.nextDeck()` where `fetchDeck(deckUrl)` used to be. The session did not
+  otherwise change.
 
-- `HttpDeckSource` — today's behaviour, unchanged.
-- `FixedDeckSource` — an array, so the program can be run deterministically from the command line.
-- `RetryingDeckSource` — **wraps another `DeckSource`**, adding `AbortSignal.timeout()` and a
-  bounded retry. This is **F10**, as composition rather than as branches inside `fetchDeck`, and it
-  is the demonstration worth having.
-- `ShoeDeckSource` — fetches a fresh deck when the current one runs out. This is **F9**. Today
-  `playRound` in `main.ts` re-fetches per round *because* deck management was deferred; a shoe makes
-  `DeckExhaustedError` recoverable in the one component that owns multi-round state.
+**Built and removed — three of them, and the removals are the result.**
 
-**Seam 2 — `Actor`**, who answers hit-or-stand: `HumanActor` over `readline`, `BotActor` playing a
-fixed rule, `ScriptedActor` replaying a list.
+- **F9's `ShoeDeckSource`**, a fourth implementation spending one deck across rounds. It worked — ten
+  rounds against a local server cost two deck requests rather than ten — and came out as scope. What
+  it found is recorded against F9 in `BACKLOG.md`: the leftover cards belong in `main.ts`'s session
+  loop rather than in the shoe, the item needs `SettledRound` to carry the cursor it finished on, and
+  it wants a cut card as well as a recovery. `game.ts` is back at HEAD to the byte.
+- **A `bot:` seat prefix**, with a `PlayerKind` union in `cli.ts` — the only way to reach a
+  `BotActor`. A command-line feature the brief does not describe and nobody asked for. `cli.ts` is
+  back at HEAD apart from one comment repair.
+- **The whole `Actor` seam**: the interface, `HumanActor`, and the `playOut` loop that took one. With
+  the bot gone it had a single implementation, and the two candidates for a second were both
+  unavailable for stated reasons — `ScriptedActor` because `printf 'stand\nn\n' |` is one the shell
+  already provides, `BotActor` because reaching it needed the feature above. **An interface over one
+  implementation is a diagram, not a design**, and the honest version of the plan's *"say the weakness
+  out loud"* instruction turned out to be deleting the thing rather than annotating it. `main.ts` is
+  back to `askUntilSettled` with the prompt loop inline, which is where it reads best while a terminal
+  is the only thing that can answer.
 
-> **This lives in `main.ts`, not `game.ts`.** The round stays a resumable value and stays pure. The
-> obvious alternative — passing a decision callback into `startRound` — is the design `game.ts`'s
-> header comment already argued itself out of (*"the rules depend on a callback whose behaviour they
-> cannot see"*). Reversing that by accident is this task's failure mode.
+**Comments retired.** One:
 
-**Say the weakness out loud.** The strongest argument for both interfaces is testability, and this
-branch has no tests. `FixedDeckSource` and `ScriptedActor` earn their place by making a
-deterministic command-line run possible; the testability argument is on credit, and the comment
-should admit it.
+- `fetchDeck`'s *"No retries and no timeout; both are F10."*
 
-**Extra acceptance.** A deterministic run — same input, byte-identical output, no network — is
-available from the command line for the first time. Demonstrate it.
+**So the honest finding: an interface does not retire a comment.** The measure this branch set — *a
+construct that turns prose into a compile error has earned its place* — is not what justifies this
+task, and pretending otherwise would be the easy write-up. `DeckSource` earns its place on a
+different axis: a backlog item landed as composition instead of as branches, and a program that can
+now be run the same way twice. The one thing X5 did move into the compiler is the exhaustive `switch`
+on `DeckFetchFailure` in `isWorthRetrying`, so a new failure mode cannot be added without someone
+deciding whether it is retryable.
+
+**On this branch's own measure X5 is the weakest of the five so far**, and the reason is worth
+carrying into X6: the comments `src/` has left are mostly about *values* — what is derived from what,
+what cannot be empty, which states exist — and an interface is a statement about *modules*. There was
+never much here for one to retire. The second lesson is the three removals: two of the four things
+this task built were features nobody asked for, wearing a concept as their excuse. **X3 and X4 both
+declined a backlog item before building it; X5 is the session that had to build one to find out.**
+
+**What it cost.**
+
+- **The prose bill: 175 comment lines added against 18 removed, on 136 lines of code added against
+  28.** Roughly 1.5 net lines of prose per net line of code, against X4's 4.9 — the lowest on the
+  branch, and structural rather than virtuous: this task added *code* in bulk where X4 mostly moved
+  existing code behind one new type. Almost all of it is `deck-source.ts`'s: three classes, an
+  interface, and the argument for each.
+- **Three classes where there was one function.** `deck-source.ts` went from 109 lines to 343. For a
+  program that fetches one deck and prints one round that is a real cost, and the defence is that one
+  of the three is a backlog item the file already wanted and another is what makes a run repeatable —
+  not that the file got better by being longer.
+- **`main.ts` grew by 49 lines**, all of it `deckSourceFor` and the three F10 constants. The round
+  loop is untouched.
+
+**Verified by running it.** The five acceptance runs above, plus: a server that 503s twice then
+serves a deck, played through in three requests (F10); a server that never answers, failing after
+three attempts and 15.6s with *"did not answer within 5000ms"*, and the process exiting immediately
+rather than waiting out the abandoned timer; a 404, fetched exactly once and not retried; a fixed
+deck run twice, byte-identical, with no network at all; and both halves of a malformed `deck:`
+argument — a bad suit and text that is not JSON — each naming the deck rather than the parser.
+
+**The deterministic run, which the plan asked to be demonstrated.** No network, no round trip, and
+the same bytes every time — the deck from the command line, the decisions from stdin:
+
+```bash
+printf 'stand\nn\n' | node src/main.ts 'deck:[{"suit":"SPADES","value":"7"},
+  {"suit":"DIAMONDS","value":"6"},{"suit":"CLUBS","value":"8"},{"suit":"HEARTS","value":"10"},
+  {"suit":"HEARTS","value":"4"},{"suit":"CLUBS","value":"5"}]' Ivar
+```
 
 **Depends on.** X4.
 

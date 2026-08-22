@@ -46,9 +46,11 @@ export type CommandLine = {
  * an argument parser — a loop over `argv` with a state variable, or a dependency — to earn that. The
  * trailing-arguments form costs one `slice` and gets the same table on the screen.
  *
- * The URL is not validated here. `fetchDeck` already rejects one it cannot request, and DESIGN.md's
- * "one gate, not defensive checks scattered through" applies to the command line as much as to the
- * deck. A `new URL()` guard here would be a second place that can reject the same input.
+ * The URL is not validated here. `HttpDeckSource` already rejects one it cannot request, and
+ * DESIGN.md's "one gate, not defensive checks scattered through" applies to the command line as much
+ * as to the deck. A `new URL()` guard here would be a second place that can reject the same input —
+ * and since X5 it would be a wrong one, because `deck:[…]` is a deck written out in full rather than
+ * a URL at all, and `deck-source.ts` is what tells the two apart.
  */
 export function parseArgs(argv: readonly string[]): CommandLine {
   // One destructure in place of `argv.at(0)` and `argv.slice(1)`, and it is what lets this function

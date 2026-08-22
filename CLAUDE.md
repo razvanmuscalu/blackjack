@@ -18,7 +18,7 @@ Read these before writing code. They are the contract for every session.
 | [`docs/SPEC.md`](docs/SPEC.md) | The brief, transcribed verbatim. Quoted, never interpreted. |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Functional requirements **R1–R15** from the spec; assumptions **A1–A13** for its gaps; non-functional requirements, unnumbered. |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Module layout, types, testing strategy, decisions worth defending. |
-| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Deferred work **F1–F11** — considered and consciously left out. F1–F6 and F8 have since landed on this branch. |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Deferred work **F1–F11** — considered and consciously left out. F1–F6, F8 and F10 have since landed on this branch. |
 | [`docs/TASKS.md`](docs/TASKS.md) | This branch's work as tasks **X0–X6**, one per session, in order. Each names the TypeScript concept it introduces and the comments it should retire. |
 
 **Start a session by reading `TASKS.md` and finding the first task not marked landed.** It is the
@@ -112,7 +112,7 @@ Learned the hard way in session 01 — do not re-learn these.
 ## This branch
 
 `main` is the submission and is frozen. `backlog-exploration` is the workshop: it has taken `src/`
-past the brief (F1–F6, F8) and is now working through TypeScript concepts one session at a time,
+past the brief (F1–F6, F8, F10) and is now working through TypeScript concepts one session at a time,
 each with a functional excuse from the backlog where one exists.
 
 Three conventions from `main` are **suspended here**, deliberately rather than by neglect:

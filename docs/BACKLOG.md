@@ -147,18 +147,48 @@ deck source returned something unexpected, and failing loudly is the correct res
 **What it changes.** Fetching a fresh deck, or reshuffling the discards, in whatever component owns
 multi-round state. Only becomes real alongside F6.
 
----
+**Built in X5 and taken back out, which is worth recording where the estimate is.** A
+`ShoeDeckSource` — a fourth `DeckSource`, wrapping another one: hand back the cards the last round
+did not use while there are enough of them to deal with, fetch a fresh deck when there are not.
+Measured against a local server it did what it says, ten rounds off two deck fetches rather than ten.
+It was removed as scope rather than because it failed, and three findings survive it:
 
-### F10 — Fetch resilience/cle
+- **The state does not belong in the shoe.** Written as a decorator taking the leftovers as an
+  argument and returning the deck to use, `ShoeDeckSource` held nothing at all: the leftover cards
+  lived in `main.ts`'s session loop, which was already carrying a table of chips from round to round.
+  *"Whatever component owns multi-round state"* is that loop, and the deck source is only the policy.
+- **It needs one thing from `game.ts` that is not there.** A shoe has to know how much of a deck a
+  round spent. `PlayerTurn` carries its `DeckCursor`; `SettledRound` does not, and giving it one —
+  plus a `remaining` getter on `DeckCursor` — is the real cost of this item. The alternative is
+  counting the cards that ended up in hands, which is true today by convention and would break
+  silently, with wrong cards and no crash, the first time anything drew a card that did not land in
+  one.
+- **A cut card, not the last card.** Refusing to start a round on fewer than `(seats + 1) × 5` cards
+  keeps mid-round exhaustion rare; recovering from it — drop the leftovers, re-deal, once — keeps A8
+  from ending a session. Both halves are needed, and the second is visible to the player, which is
+  the argument for the first.
 
-A timeout and a bounded retry on the deck GET. Today it fails fast (A9).
+### F10 — Fetch resilience ✅ landed in X5
 
-**Why deferred.** For a program that makes exactly one request and prints one line, a clear failure
-is more useful than a slow recovery — and an unbounded default timeout is not something a user
-notices in a one-shot CLI.
+A timeout and a bounded retry on the deck GET. It used to fail fast (A9).
 
-**What it changes.** `fetchDeck` in `src/deck-source.ts`: an `AbortSignal.timeout()` and a small
-retry loop over retryable statuses. Self-contained, roughly a dozen lines.
+**What it changed.** A five-second `AbortSignal.timeout()` inside `HttpDeckSource`, and a
+`RetryingDeckSource` wrapping it: three attempts, 250ms apart. Verified against a local server that
+answers 503 twice and then serves a deck (three requests, one round played), one that never answers
+at all (three requests, 15.6s, `did not answer within 5000ms`), and one that 404s (one request).
+
+**Where the estimate was wrong.** *"A small retry loop over retryable statuses"* inside `fetchDeck`
+was the right size and the wrong shape. Split in two it is a decorator that knows only about retrying
+and a request that knows only about requesting — and the split is forced rather than chosen, because
+a timeout cannot be applied from the outside: it has to reach the `fetch` holding the socket, and the
+only way to hand a decorator that reach is to put an `AbortSignal` into the interface that three of
+its four implementations have no use for.
+
+**The part worth arguing about is what is *not* retried.** A `DeckParseError`, a body that is not
+JSON, and any 4xx other than 429 are all failures a second identical request reproduces exactly.
+Retrying them turns one clear failure into three slow ones. The decision is held open by an
+exhaustive `switch` on `DeckFetchFailure`, so a new failure mode cannot be added without someone
+saying which kind it is.
 
 ---
 

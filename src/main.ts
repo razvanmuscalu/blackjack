@@ -15,6 +15,12 @@
 // rounds one and two printed, which is right for a session and is genuinely a weaker guarantee than
 // the one this file made when it played exactly one round.
 //
+// X5 replaced the one function this file called to get a deck with a `DeckSource`. Nothing about the
+// session changed: a round still asks for a whole deck and uses the top of it. What changed is that
+// the request now has a timeout and a bounded retry behind it (F10) and can be a deck written out on
+// the command line instead, and that both of those are things `deckSourceFor` composes rather than
+// branches somebody has to find inside a fetch.
+//
 // It has no test file of its own, and nothing imports it, so it never runs during `npm test`. That
 // is deliberate rather than an omission: every line here is either a call into a module that is
 // already tested or a `process` interaction that only a real process can prove. Its coverage is the
@@ -22,7 +28,13 @@
 
 import { createInterface } from "node:readline/promises";
 
-import { fetchDeck } from "./deck-source.ts";
+import {
+  FixedDeckSource,
+  HttpDeckSource,
+  RetryingDeckSource,
+  fixedDeckIn,
+  type DeckSource,
+} from "./deck-source.ts";
 import {
   activePlayer,
   applyPlayerAction,
@@ -40,6 +52,15 @@ const ACTION_HELP = 'blackjack: answer "hit" or "stand"\n';
 
 /** F6: the question between rounds. */
 const ANOTHER_ROUND_PROMPT = "another round? ";
+
+/** F10: how long the endpoint has to answer. Generous for a sandbox, short enough to notice. */
+const DECK_TIMEOUT_MS = 5_000;
+
+/** F10: the first request plus two more. Past that the endpoint is down rather than unlucky. */
+const DECK_ATTEMPTS = 3;
+
+/** F10: the pause between attempts — long enough to outlast a blip, short enough to sit through. */
+const DECK_RETRY_DELAY_MS = 250;
 
 /**
  * F6: every line the player types, from one reader.
@@ -64,15 +85,43 @@ async function main(): Promise<void> {
   const answers = prompts[Symbol.asyncIterator]();
 
   try {
+    const deckSource = deckSourceFor(deckUrl);
     let seats = openTable(playerNames);
     do {
-      seats = await playRound(deckUrl, seats, answers);
+      seats = await playRound(deckSource, seats, answers);
     } while (tableIsOpen(seats) && (await askAnotherRound(answers)));
   } finally {
     // Whether the session finished or the rules threw, the terminal has to be released or the
     // process holds stdin open and never exits.
     prompts.close();
   }
+}
+
+/**
+ * F10, X5: the deck source this run plays off, assembled.
+ *
+ * The one place in the program where the composition is visible, which is the whole return on the
+ * interface: a policy that would otherwise be branches inside the fetch is a constructor call here,
+ * read outside-in — a retry, over a request that gives up after five seconds. Taking it out is
+ * deleting a line rather than finding the branches that belong to it.
+ *
+ * Built once for the session rather than per round, which is what makes it a *source* rather than a
+ * call: the policy is decided at the command line and every round asks the same object.
+ *
+ * A fixed deck skips the retry, and that is not an oversight: there is nothing to retry. An array
+ * that failed to be an array once will fail identically the second time, and wrapping it would be
+ * ceremony that says otherwise.
+ */
+function deckSourceFor(deckUrl: string): DeckSource {
+  const fixedDeck = fixedDeckIn(deckUrl);
+  if (fixedDeck !== undefined) {
+    return new FixedDeckSource(fixedDeck);
+  }
+  return new RetryingDeckSource(
+    new HttpDeckSource(deckUrl, DECK_TIMEOUT_MS),
+    DECK_ATTEMPTS,
+    DECK_RETRY_DELAY_MS,
+  );
 }
 
 /**
@@ -87,11 +136,11 @@ async function main(): Promise<void> {
  * whole table — hence the branch rather than always going through the prompt loop.
  */
 async function playRound(
-  deckUrl: string,
+  deckSource: DeckSource,
   seats: NonEmptyArray<Seat>,
   answers: Answers,
 ): Promise<NonEmptyArray<Seat>> {
-  const deck = await fetchDeck(deckUrl);
+  const deck = await deckSource.nextDeck();
   const round = startRound(deck, seats.map((seat) => seat.name));
   const result = round.status === "settled" ? round.result : await askUntilSettled(round, answers);
   const settled = settleBets(seats, result);

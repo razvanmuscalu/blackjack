@@ -3,8 +3,8 @@
 [![CI](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml/badge.svg)](https://github.com/razvanmuscalu/blackjack/actions/workflows/ci.yml)
 
 > **You are on `backlog-exploration`, not the submission.** `main` is the submission and is
-> unchanged. This branch is a workshop: it takes the game past the brief (backlog items F1–F6 and
-> F8 have landed) and is now being used to work through TypeScript concepts deliberately. It has
+> unchanged. This branch is a workshop: it takes the game past the brief (backlog items F1–F6, F8
+> and F10 have landed) and is now being used to work through TypeScript concepts deliberately. It has
 > **no tests**, no session transcripts, and no task or audit documents — all removed on purpose, so
 > the typecheck is the only gate. Everything the notes below describe still exists on `main`.
 
@@ -52,7 +52,7 @@ server.
 | [`docs/SPEC.md`](docs/SPEC.md) | The exercise brief, transcribed verbatim |
 | [`docs/REQUIREMENTS.md`](docs/REQUIREMENTS.md) | Requirements taken from the brief, and the assumptions made where it was silent |
 | [`docs/DESIGN.md`](docs/DESIGN.md) | Module layout, types, testing strategy, and the decisions behind them |
-| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Work considered and consciously deferred — F1–F6 and F8 have since landed on this branch |
+| [`docs/BACKLOG.md`](docs/BACKLOG.md) | Work considered and consciously deferred — F1–F6, F8 and F10 have since landed on this branch |
 | [`docs/TASKS.md`](docs/TASKS.md) | This branch's work, as tasks X0–X6 — one TypeScript concept per session |
 
 `main`'s version of `docs/TASKS.md` is the MVP breakdown (T1–T6); here it is the exploration plan.
@@ -110,7 +110,34 @@ behind another at once, so each player's line carries its own outcome instead.
 
 The deck is reshuffled by the endpoint on every call, so the outcome differs each run. If the deck
 cannot be fetched, the program explains why on stderr and exits non-zero — and since a session can
-print several rounds, it never prints a partial one.
+print several rounds, it never prints a partial one. X5 put a policy behind that fetch: the request
+gives up after five seconds and is retried up to three times when a retry could plausibly help (F10).
+Every round still fetches its own deck — playing several off one is [F9](docs/BACKLOG.md), and it is
+still deferred.
+
+### A run you can repeat
+
+Passing `deck:` and a deck, rather than a URL, plays the cards given and makes no network call at
+all. With the answers piped in, the whole run is a function of the command line and stdin, so it
+prints the same bytes every time:
+
+```bash
+printf 'stand\nn\n' | node src/main.ts 'deck:[{"suit":"SPADES","value":"7"},
+  {"suit":"DIAMONDS","value":"6"},{"suit":"CLUBS","value":"8"},{"suit":"HEARTS","value":"10"},
+  {"suit":"HEARTS","value":"4"},{"suit":"CLUBS","value":"5"}]' Ivar
+```
+
+```
+Dealer | 20 | D6,H10,H4
+Ivar | 15 | S7,C8 | lose
+
+Ivar | 90
+```
+
+The cards are written as the JSON the endpoint returns, which is verbose on a command line and keeps
+`parseDeck` the only thing in the program that decides what a card is. Cards are dealt round the
+table — the first card to each player in seat order, then one to the dealer, twice (F5). A fixed deck
+is dealt from the top for *every* round, so a multi-round session with one repeats the same hand.
 
 ## Commands
 
