@@ -6,13 +6,18 @@ A visual map of `src/` — the twelve modules on one page. Nothing here is new i
 Mermaid renders on GitHub, in VS Code with the Markdown Preview Mermaid extension, and at
 <https://mermaid.live> if you want to pan and zoom a big one.
 
-Two conventions, because TypeScript has shapes UML does not:
+Three conventions, because TypeScript has shapes UML does not:
 
 - `<<type>>` is a type alias — a shape the compiler checks, with no class behind it. `<<module>>`
   is a file of exported functions with no state at all.
 - A **dashed** realization arrow (`..|>`) means either "implements this interface" or "is a member
   of this union type" — the note on each says which. TypeScript unions are not inheritance; the
   arrow is the closest UML has.
+- **Members without parentheses are properties — a field or a getter, which read identically from
+  outside. Members with parentheses are methods.** Y3 drew this distinction, because until it did,
+  getters were drawn with parentheses like methods and this document could not be used to check the
+  codebase against the accessor rule Y3 decided. Which side of field-versus-getter a property is
+  implemented on is deliberately not shown: no caller can tell.
 
 ---
 
@@ -33,7 +38,7 @@ classDiagram
 
     class Hand {
         +readonly number score
-        +cards() Card[]
+        +Card[] cards
         +add(Card) Hand
         +isBust() boolean
         +isBlackjack() boolean
@@ -68,9 +73,9 @@ classDiagram
     class LiveRound {
         +deal(Card[], Identity[])$ Round
         +apply(PlayerAction) Round
-        +dealerUpcard() DealerUpcard
-        +active() Player
-        +players() Player[]
+        +DealerUpcard dealerUpcard
+        +Player active
+        +Player[] players
     }
 
     class SettledRound {
@@ -80,7 +85,7 @@ classDiagram
     class Dealer {
         +seated()$ Dealer
         +draw(DeckCursor) Dealer plus next DeckCursor
-        +upcard() DealerUpcard
+        +DealerUpcard upcard
         +isBlackjack() boolean
         +playOut(DeckCursor) Hand plus next DeckCursor
     }
@@ -350,11 +355,26 @@ implementations worth swapping: the real HTTP one, a fixed deck for reproducible
 `DeckSource` and holds one — the composition arrow pointing back at the interface is the decorator
 pattern, and it is what lets retry policy stay out of `HttpDeckSource`.
 
+**The decorator is now generic in fact and not only in signature (Y3).** It used to ask
+`caught instanceof DeckFetchError`, so the arrow from `RetryingDeckSource` to `DeckSource` was
+wider than the class behind it. A `transient` field on the error closed that: the decorator asks
+whatever it caught and names no error class. Y3 also compiled the two hierarchies a Java reflex
+reaches for — an `extends`-ed interface and an abstract base — and declined both; the argument,
+including why `implements` in TypeScript is a check on a declaration rather than a contract of
+identity, is in `DESIGN.md`.
+
+**Getters are projections, methods are questions and transitions (Y3).** `Hand.isBust()` is a
+method and `Table.isOpen()` became one; `Dealer.upcard` and `LiveRound.active` are properties. The
+rule is written out in `DESIGN.md`, and this document was changed so it can be checked against —
+see the third convention at the top. It is a naming convention rather than something the compiler
+enforces, and it is recorded as such.
+
 **Errors are typed by reason, not by class explosion.** Three error classes, each carrying a string
-union (`DeckFetchFailure`, `DeckParseFailure`) plus context. `isWorthRetrying` switches over
-`DeckFetchFailure` with no `default` branch, so adding a fourth failure mode is a compile error
-until the retry policy has an opinion about it. Same trick as `payout`'s `assertNever(outcome)` in
-`table.ts`.
+union (`DeckFetchFailure`, `DeckParseFailure`) plus context. `transientFor` switches over
+`DeckFetchFailure` with no `default` branch, so adding a fifth failure mode is a compile error
+until someone has an opinion about whether it is worth retrying. Same trick as `payout`'s
+`assertNever(outcome)` in `table.ts`. Y3 moved that switch from the retry decorator into
+`DeckFetchError`'s constructor — see the next paragraph — and the exhaustiveness came with it.
 
 **A seat is paid by identity, not by position (Y2).** `Table.open` mints a `Symbol` per seat;
 `LiveRound.deal` is handed those seats as `Identity`s and carries the id onto every `Player`;

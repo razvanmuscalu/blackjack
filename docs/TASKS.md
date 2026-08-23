@@ -46,8 +46,8 @@ right, and here is why" — provided the why is written into `DESIGN.md`.
 | 2 | `game.ts` carries four responsibilities and has grown to 216 lines | **Y1** — closed |
 | 3 | `Participant`/`RoundResult` are bags acted on by free functions — promote, or accept as DTOs? | **Y1** — closed, as records |
 | 4 | `LiveRound.deal` mutates `player.hand` in a local loop | **Y1** — closed |
-| 5 | `RetryingDeckSource` inspects `DeckFetchError`, so it is not generic over `DeckSource` | **Y3** |
-| 6 | `Hand.score` is a field while `isBust()` is a method; `DeckExhaustedError` lives away from its kin | **Y1** — second half closed; **Y3** |
+| 5 | `RetryingDeckSource` inspects `DeckFetchError`, so it is not generic over `DeckSource` | **Y3** — closed |
+| 6 | `Hand.score` is a field while `isBust()` is a method; `DeckExhaustedError` lives away from its kin | **Y1** — second half closed; **Y3** — closed |
 
 ## Conditions of done, every task
 
@@ -302,7 +302,61 @@ fourth deviation above.)*
 
 ---
 
-## Y3 — Retryability in the contract, and one consistency pass
+## Y3 — Retryability in the contract, and one consistency pass — **landed**
+
+**What it decided.** Option 1, without the interface it invites. `DeckFetchError` computes a
+`transient` field in its constructor; `RetryingDeckSource` asks whatever it caught and names no error
+class. Option 3 was built, compiled and **declined on the record** — `attempts` and `delayMs` are
+injected because they vary, and a predicate with one caller does not. Options 2 and 4 were compiled
+and declined, which was the expectation and is not the point: the point is that the decline is now a
+measurement. On the consistency pass: **a property is a value you have, a method is a question you
+ask or a transition you make.** That rule already explained every member of all five classes except
+one, and `Table.isOpen` became `isOpen()`.
+
+**A `TransientFailure` interface was the third option offered and it was turned down, which is the
+session's own concept applied to itself.** It would have one implementer — the ground `DESIGN.md`
+kills the `Actor` seam on — and, more to the point, it would have typed the *throw* end of a contract
+whose *catch* end is `unknown` and always will be. TypeScript has no checked exceptions. Compiling it
+proved the rest: `DeckFetchError` satisfies the interface **without declaring it**, so the declaration
+adds nothing a structural type does not already give.
+
+**One claim was written wrong, and compiling it is how that was found.** The scratch file predicted
+that `class WrongSource implements DeckSource` with a bad `nextDeck` would report its error on the
+class declaration line. It reports on the *member*: `implements` is checked member by member. The
+rewritten claim is sharper than the one first written, which is the third session running that this
+has happened.
+
+**Three findings from the abstract-base comparison, all compiled rather than argued.** An abstract
+class with no `#` field is still structurally typed — an object literal is assignable to it and so is
+an unrelated class. Add one `#` field and both are rejected. So the only thing a base class offers
+over the interface is nominal identity, it offers it via `#` rather than via `extends`, and nominal
+identity was never the problem here. That is the same `#`-versus-structural distinction Y1 stated and
+Y2 corrected, arriving a third time from a different direction.
+
+**One deviation, and it is in the diagram rather than the code.** The task scoped `CLASS-DIAGRAM.md`
+as maintenance. It needed more: getters were drawn with parentheses exactly like methods
+(`+cards() Card[]`, `+upcard() DealerUpcard`), so the document the audit is measured against could not
+express the rule this task had just decided. Getters are now drawn property-style and a third
+convention at the top says so.
+
+**The cost, stated rather than hidden.** The decorator now trusts any `Error` that claims transience:
+`Object.assign(new Error(), { transient: true })` is retried three times, and the old shape would have
+retried it once. That is what a runtime duck-check buys and costs, and no interface would have changed
+it. The accessor rule has a cost too — it is a naming convention, not a compile error, so it replaces
+a paragraph with a shorter paragraph. Both are recorded in `DESIGN.md`.
+
+**Evidence.** Twenty-one scripted scenarios pinned before the change and diffed byte-for-byte after —
+stdout, stderr and exit code as separate files, all sixty-three identical. Byte-identical output is
+necessary and not sufficient for a retry policy, so a second harness drove `main.ts` against a
+`node:http` server on an ephemeral port and counted **requests on the wire**: 200 → 1, 503-twice-then-a-deck
+→ 3, 503-always → 3, 429 → 3, 404 → 1, a non-JSON body → 1, valid JSON that is not a deck → 1
+(`DeckParseError` reaching stderr unrewrapped), and a bound-then-released port → 3. Identical before
+and after, including the ~500ms of delay that separates a retried case from a fast one. Twelve throws
+were then put through the decorator directly to check the predicate itself, including the forged
+`{ transient: true }` object that is correctly *not* retried because `instanceof Error` gates the check
+first. Eight groups of type-level claims compiled with the positives beside them, every
+`@ts-expect-error` consumed — including the exhaustiveness claim, which had been prose in three
+documents and is now a copy of the union with a fifth member that fails to compile.
 
 **The finding.** `RetryingDeckSource` implements `DeckSource` and accepts any `DeckSource`, but its
 `isWorthRetrying` only understands `DeckFetchError` — so it is a decorator for `HttpDeckSource`

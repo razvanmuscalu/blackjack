@@ -932,6 +932,114 @@ proved before this pass began; what changed it was a later decision to reshape `
 test was for identity placement and identity placement passed it. Recording the distinction is the
 difference between a scope line that means something and one that gets quietly redefined.
 
+**The retry decorator asks the error, not its type (Y3).** *(`backlog-exploration` only.)*
+`RetryingDeckSource` takes any `DeckSource`, and until Y3 the predicate it consulted opened with
+`if (!(caught instanceof DeckFetchError)) return false`. So a decorator wearing a general interface
+was a decorator for `HttpDeckSource` in particular, and nothing broke only because `FixedDeckSource`
+never fails. That is luck, not design, and it was finding 5 of the audit.
+
+The fix is one field. `DeckFetchError` computes `transient` in its constructor — a 429, a 5xx, a
+timeout and a dead connection *are* transient, and that is a fact about the failure rather than a
+policy about what to do next. `RetryingDeckSource` now asks whatever it caught whether it says so,
+and names no error class at all. Four things are worth defending:
+
+- **The exhaustive `switch` survived the move, which was the constraint.** It is now `transientFor`,
+  a module-level function over `(reason, status)` with no `default` branch, so a fifth
+  `DeckFetchFailure` member still cannot be added without someone deciding whether it is worth
+  retrying. That claim is made in three documents and it is now compiled: a copy of the union with a
+  fifth member makes the function fail to return on every path.
+- **A `TransientFailure` interface was considered and declined.** It would have exactly one
+  implementer, which is the ground the `Actor` seam was killed on four hundred lines above — an
+  interface over one implementation is a diagram rather than a design. It was compiled anyway, and
+  the compile is the argument: `DeckFetchError` satisfies it *without declaring it*, so the
+  interface adds nothing the structural type does not already give.
+- **The `catch` end is dynamic, and no interface could have changed that.** TypeScript has no
+  checked exceptions; a `catch` binding is `unknown` and there is no way to say in a signature what
+  a method throws. So the honest description of `isTransient` is a runtime duck-check —
+  `caught instanceof Error && "transient" in caught && caught.transient === true` — and declaring an
+  interface would have typed the *throw* side only, which was never the side in doubt. This is the
+  seam where structural typing runs out, and it is worth being able to say why rather than reaching
+  for a type that looks like it helps.
+- **The cost, measured rather than assumed.** The decorator now trusts any `Error` that claims
+  transience. Twelve throws were run through it: a `DeckParseError`, a `DeckExhaustedError`, a plain
+  `Error`, a bare `{ transient: true }` and a string all get one attempt; every transient
+  `DeckFetchError` gets three; and `Object.assign(new Error(), { transient: true })` gets three too.
+  That last one is the price, and the previous shape did not pay it. It buys genericity for a
+  decorator that composes over an interface, which is what the interface claimed all along.
+
+**What a hierarchy of interfaces buys here, and what it does not (Y3).**
+*(`backlog-exploration` only.)* The Java reflex for finding 5 is an abstract base class or an
+extended interface. TypeScript's answer is neither, and the session's real deliverable is being able
+to say why with this codebase as the example. All four candidates were written into a scratch file
+and compiled side by side rather than compared in prose. The word `implements` had appeared nowhere
+in this document before Y3, which is itself the gap this entry closes.
+
+- **`implements` is a check on the declaration, not a contract of identity.** A class that never
+  writes `implements DeckSource` still satisfies it, and so does a bare object literal
+  `{ nextDeck: async () => deck }` — both compiled, and a function taking a `DeckSource` accepts
+  them beside a `FixedDeckSource` with no way to tell which one declared anything. What `implements`
+  does buy is a mistake caught where it is made rather than at the call site. **The first version of
+  that claim was wrong and compiling it is how that was found:** it predicted the error would land
+  on the class declaration line, and it lands on the *member* — `implements` is checked member by
+  member, which is a sharper statement than the one first written.
+- **An extended interface (`RetryableDeckSource extends DeckSource`) is interface pollution, and the
+  compiler says so.** Both `FixedDeckSource` and `HttpDeckSource` fail to satisfy it: the decorator's
+  requirement would be paid for by every implementation, including two that have no opinion about
+  retrying. Escaping it means writing `isWorthRetrying() { return false }` on a class whose whole
+  point is that it cannot fail. Declined.
+- **An abstract base class buys nothing here, and the reason is the same one Y1 and Y2 both turned
+  on.** There is no shared implementation to hoist — the body would be a single `abstract` signature
+  — and an abstract class with no `#` field is still structurally typed: an object literal is
+  assignable to it, and so is an unrelated class. Add one `#` field and both are rejected. So the
+  only thing a base class offers over the interface is nominal identity, it offers it via `#` rather
+  than via `extends`, and nominal identity was not the problem. Declined.
+- **An injected policy** (`new RetryingDeckSource(source, { attempts, delayMs, isWorthRetrying })`)
+  **is the one that would have worked, and it is declined on the record.** It compiles, it is
+  genuinely generic, and it moves the coupling to `deckSourceFor` in `main.ts`, which already knows
+  both sides. But `attempts` and `delayMs` are injected because they vary; a predicate with one
+  caller passing one value does not vary, and widening a constructor for a knob nothing turns is the
+  `Actor` argument again. If a second policy ever appears, this is the shape it takes.
+
+**Getters are projections, methods are questions and transitions (Y3).**
+*(`backlog-exploration` only.)* Finding 6 asked why `Hand.isBust()` is a method while `Table.isOpen`
+is a getter. Y1 sharpened it rather than answering it, adding a fifth class with `get upcard` beside
+`isBlackjack()` — inconsistent within one class, and left that way on purpose so this task would
+decide it once for all five.
+
+The rule: **a property is a value you have; a method is a question you ask or a transition you
+make.** `isX()` reads as an interrogation and keeps its parentheses; a projection of current state
+does not. Measured against the five classes, the rule already explained every member except one:
+
+| Property | Method |
+|---|---|
+| `Hand.score`, `Hand.cards` | `Hand.add`, `Hand.isBust()`, `Hand.isBlackjack()` |
+| `Dealer.upcard` | `Dealer.draw`, `Dealer.playOut`, `Dealer.isBlackjack()` |
+| `LiveRound.dealerUpcard`, `.active`, `.players` | `LiveRound.deal`, `LiveRound.apply` |
+| `SettledRound.result` | — |
+| `Table.seats` | `Table.open`, `Table.settle`, `Table.isOpen()` |
+
+`Table.isOpen` is the one member that moved, and it is a two-line change. That the rule explains
+everything else is the result rather than a coincidence to skip past: the codebase had a convention
+and one exception to it, not five arbitrary choices.
+
+Two things this had to reconcile with rather than override:
+
+- **It agrees with the structural constraint, which is why it is safe to state.** `dealerUpcard`,
+  `active` and `players` are getters because `render.ts` matches a `LiveRound` as a `LiveTable` and a
+  method would type as a function-valued property — the argument is above, under *The dealer's hole
+  card is unreachable during a live round*. All three are projections, so the rule wants them to be
+  properties anyway. A rule that had forced them the other way would have been a rule to reject.
+- **`Hand.score` as a `readonly` field beside `Hand.cards` as a getter is confirmed, not changed.**
+  One is computed once in the constructor, the other on demand, and from outside they read
+  identically — which is the whole point, and the same indistinguishability the bullet above
+  depends on. The rule is about the *shape a caller sees*, so it has nothing to say about which side
+  of that line an implementation sits.
+
+The honest limit: this is a naming convention, not a check the compiler makes. It replaces a
+paragraph with a shorter paragraph rather than with a compile error, which is a weaker result than
+the X-series aimed for and is the correct one here — there is no version of this the type system can
+enforce.
+
 ## Testing strategy
 
 > **Not in force on this branch.** `backlog-exploration` has no tests — the whole tier was removed

@@ -58,7 +58,7 @@ export class Table {
     return new Table(paid, this.#house);
   }
 
-  get isOpen(): boolean {
+  isOpen(): boolean {
     return this.seats.every((seat) => seat.chips >= this.#house.stake);
   }
 }

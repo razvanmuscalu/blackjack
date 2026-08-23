@@ -17,12 +17,26 @@ export type DeckFetchFailure =
 export class DeckFetchError extends Error {
   readonly reason: DeckFetchFailure;
   readonly status: number | undefined;
+  readonly transient: boolean;
 
   constructor(reason: DeckFetchFailure, status: number | undefined, message: string) {
     super(message);
     this.name = "DeckFetchError";
     this.reason = reason;
     this.status = status;
+    this.transient = transientFor(reason, status);
+  }
+}
+
+function transientFor(reason: DeckFetchFailure, status: number | undefined): boolean {
+  switch (reason) {
+    case "request-failed":
+    case "timed-out":
+      return true;
+    case "unexpected-status":
+      return status === 429 || (status !== undefined && status >= 500);
+    case "malformed-json":
+      return false;
   }
 }
 
@@ -134,7 +148,7 @@ export class RetryingDeckSource implements DeckSource {
       try {
         return await this.#source.nextDeck();
       } catch (caught) {
-        if (attempt >= this.#attempts || !isWorthRetrying(caught)) {
+        if (attempt >= this.#attempts || !isTransient(caught)) {
           throw caught;
         }
 
@@ -144,19 +158,8 @@ export class RetryingDeckSource implements DeckSource {
   }
 }
 
-function isWorthRetrying(caught: unknown): boolean {
-  if (!(caught instanceof DeckFetchError)) {
-    return false;
-  }
-  switch (caught.reason) {
-    case "request-failed":
-    case "timed-out":
-      return true;
-    case "unexpected-status":
-      return caught.status === 429 || (caught.status !== undefined && caught.status >= 500);
-    case "malformed-json":
-      return false;
-  }
+function isTransient(caught: unknown): boolean {
+  return caught instanceof Error && "transient" in caught && caught.transient === true;
 }
 
 function describeFailure(caught: unknown): string {

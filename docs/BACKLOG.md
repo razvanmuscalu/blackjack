@@ -181,14 +181,19 @@ at all (three requests, 15.6s, `did not answer within 5000ms`), and one that 404
 was the right size and the wrong shape. Split in two it is a decorator that knows only about retrying
 and a request that knows only about requesting — and the split is forced rather than chosen, because
 a timeout cannot be applied from the outside: it has to reach the `fetch` holding the socket, and the
-only way to hand a decorator that reach is to put an `AbortSignal` into the interface that three of
-its four implementations have no use for.
+only way to hand a decorator that reach is to put an `AbortSignal` into the interface that the
+other implementations have no use for.
 
 **The part worth arguing about is what is *not* retried.** A `DeckParseError`, a body that is not
 JSON, and any 4xx other than 429 are all failures a second identical request reproduces exactly.
 Retrying them turns one clear failure into three slow ones. The decision is held open by an
 exhaustive `switch` on `DeckFetchFailure`, so a new failure mode cannot be added without someone
 saying which kind it is.
+
+*Y3 moved that switch.* It is `transientFor` in `DeckFetchError`'s constructor now, still exhaustive
+and still with no `default`: the error states whether it is transient, and the decorator asks rather
+than inspecting a type it happens to know. The retry counts above are unchanged, and were re-measured
+against the same local server to prove it.
 
 ---
 

@@ -31,7 +31,7 @@ async function main(): Promise<void> {
     let table = Table.open(playerNames, HOUSE);
     do {
       table = await playRound(deckSource, table, answers);
-    } while (table.isOpen && (await askAnotherRound(answers)));
+    } while (table.isOpen() && (await askAnotherRound(answers)));
   } finally {
     prompts.close();
   }
