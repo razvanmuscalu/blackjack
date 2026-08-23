@@ -1,6 +1,6 @@
 import { mapNonEmpty, type NonEmptyArray } from "./non-empty.ts";
 import { type Outcome } from "./outcome.ts";
-import { type RoundResult } from "./round.ts";
+import { type PlayerId, type RoundResult } from "./round.ts";
 
 export type House = {
   readonly stake: number;
@@ -8,6 +8,7 @@ export type House = {
 };
 
 export type Seat = {
+  readonly id: PlayerId;
   readonly name: string;
   readonly chips: number;
 };
@@ -23,27 +24,38 @@ export class Table {
 
   static open(playerNames: NonEmptyArray<string>, house: House): Table {
     return new Table(
-      mapNonEmpty(playerNames, (name) => ({ name, chips: house.startingChips })),
+      mapNonEmpty(playerNames, (name) => ({
+        id: Symbol(name),
+        name,
+        chips: house.startingChips,
+      })),
       house,
     );
   }
 
   settle(result: RoundResult): Table {
-    return new Table(
-      mapNonEmpty(this.seats, (seat, index) => {
-        const player = result.players.at(index);
-        return {
-          name: seat.name,
-          chips:
-            seat.chips + (player === undefined ? 0 : payout(player.outcome, this.#house.stake)),
-        };
-      }),
-      this.#house,
-    );
-  }
+    const outcomes = new Map(result.players.map((player) => [player.id, player.outcome]));
 
-  get names(): NonEmptyArray<string> {
-    return mapNonEmpty(this.seats, (seat) => seat.name);
+    const paid = mapNonEmpty(this.seats, (seat) => {
+      const outcome = outcomes.get(seat.id);
+      if (outcome === undefined) {
+        throw new Error(`the round settled no outcome for "${seat.name}"`);
+      }
+
+      return {
+        id: seat.id,
+        name: seat.name,
+        chips: seat.chips + payout(outcome, this.#house.stake),
+      };
+    });
+
+    if (result.players.length !== paid.length) {
+      throw new Error(
+        `the round settled ${result.players.length} players for ${paid.length} seats`,
+      );
+    }
+
+    return new Table(paid, this.#house);
   }
 
   get isOpen(): boolean {

@@ -55,7 +55,7 @@ async function playRound(
   answers: Answers,
 ): Promise<Table> {
   const deck = await deckSource.nextDeck();
-  const round = LiveRound.deal(deck, table.names);
+  const round = LiveRound.deal(deck, table.seats);
   const result =
     round instanceof SettledRound ? round.result : await askUntilSettled(round, answers);
   const settled = table.settle(result);

@@ -39,9 +39,14 @@ classDiagram
         +isBlackjack() boolean
     }
 
-    class Participant {
+    class Identity {
         <<type>>
+        +PlayerId id
         +string name
+    }
+
+    class Player {
+        <<type>>
         +Hand hand
     }
 
@@ -52,7 +57,7 @@ classDiagram
 
     class RoundResult {
         <<type>>
-        +Participant dealer
+        +Hand dealerHand
         +SettledPlayer[] players
     }
 
@@ -61,11 +66,11 @@ classDiagram
     }
 
     class LiveRound {
-        +deal(Card[], string[])$ Round
+        +deal(Card[], Identity[])$ Round
         +apply(PlayerAction) Round
         +dealerUpcard() DealerUpcard
-        +active() Participant
-        +players() Participant[]
+        +active() Player
+        +players() Player[]
     }
 
     class SettledRound {
@@ -98,6 +103,7 @@ classDiagram
 
     class Seat {
         <<type>>
+        +PlayerId id
         +string name
         +number chips
     }
@@ -106,7 +112,6 @@ classDiagram
         +readonly NonEmptyArray~Seat~ seats
         +open(names, House)$ Table
         +settle(RoundResult) Table
-        +names() NonEmptyArray~string~
         +isOpen() boolean
     }
 
@@ -154,7 +159,8 @@ classDiagram
     Round <|.. SettledRound : union member
     LiveRound *-- DeckCursor : draws through
     LiveRound *-- Dealer : holds while concealed
-    LiveRound --> Participant : the players
+    LiveRound --> Player : the players
+    LiveRound ..> Identity : dealt the seats, as identities
     LiveRound ..> SettledRound : creates on settle
     LiveRound ..> outcome_ts : decides each player
     SettledRound *-- RoundResult
@@ -165,9 +171,10 @@ classDiagram
 
     outcome_ts ..> Hand : compares two totals
 
-    Participant --> Hand
-    SettledPlayer --|> Participant : intersection, not subclass
-    RoundResult --> Participant : dealer
+    Player --> Hand
+    Player --|> Identity : intersection, not subclass
+    SettledPlayer --|> Player : intersection, not subclass
+    RoundResult --> Hand : dealerHand, revealed
     RoundResult --> SettledPlayer : players
 
     Hand o-- Card
@@ -195,6 +202,9 @@ The three error classes — `DeckParseError`, `DeckFetchError` and `DeckExhauste
 has no exception: every error lives in the module that throws it. They are left off the diagram
 because every arrow to them would be a throw edge, and they are covered in the notes below.
 
+Y2 added two throws to `table.ts` and **no fourth class**: they are plain `Error`s, alongside
+`assertNever`'s, because nothing branches on them. The argument is in `DESIGN.md`.
+
 Note what `Dealer` does **not** have: an accessor for its hand. `playOut` is the only member that
 returns one, and it is the dealer's turn — see §4.
 ---
@@ -211,7 +221,7 @@ graph TD
     cli["cli.ts<br/><i>argv and answer parsing</i>"]
     render["render.ts<br/><i>domain to text</i>"]
     table["table.ts<br/><i>Table, Seat, House</i>"]
-    round["round.ts<br/><i>LiveRound, SettledRound, Participant</i>"]
+    round["round.ts<br/><i>LiveRound, SettledRound, Player</i>"]
     dealer["dealer.ts<br/><i>Dealer, upcard, stands at 17</i>"]
     outcome["outcome.ts<br/><i>decideOutcome</i>"]
     deckcursor["deck.ts<br/><i>DeckCursor, exhaustion</i>"]
@@ -256,8 +266,20 @@ graph TD
 `card.ts` and `non-empty.ts` are leaves: they import nothing from `src/`. `hand.ts` sits one level
 up. The arrows never cycle, and no arrow ever points at `main.ts`.
 
+**Y2 changed the members but not a single arrow in this graph**, which is the check that the seat
+identity landed on the right side of the seam. It is declared in `round.ts` and `table.ts` imports
+it, along the edge that already existed; had it been declared in `table.ts` the round would have had
+to import back, and the first cycle would have appeared here.
+
+That same constraint is what killed the dealer's identity. Y2's first pass gave the dealer an
+`Identity` so it could fill a participant-shaped `RoundResult.dealer`, and the constant had to be
+minted in `round.ts` — `dealer.ts` cannot name an `Identity` without pointing back. A constant whose
+location is chosen by a cycle it would otherwise cause is a constant that should not exist, and the
+second pass removed both it and the field. One arrow did change as a result, and it changed direction
+rather than appearing: `round.ts` no longer imports `DEALER_NAME`, and `render.ts` does.
+
 That first claim is the one Y1 had to work to keep. Splitting `game.ts` created three chances to
-draw an arrow back: `outcome.ts` would have needed `Participant` had it kept the settling helpers,
+draw an arrow back: `outcome.ts` would have needed `Player` had it kept the settling helpers,
 and `dealer.ts` would have needed it had `playOut` returned a revealed participant rather than a
 `Hand`. Both were declined for that reason — the whole point of a module graph you can claim things
 about is that the claims stay true. TypeScript would have compiled either one, and
@@ -312,7 +334,7 @@ are local loop variables. Y1 closed the last exception: `LiveRound.deal` used to
 private and publishes `upcard` — the name, the one card the players may see, and a *count* of the
 ones they may not. There is no accessor for the hand. The single way to obtain it is `playOut`,
 which draws to 17 and returns it, and that is exactly the moment R6's concealment ends. Contrast
-`Participant`, which Y1 deliberately left as a record in the same session: it wraps a `Hand` too,
+`Player`, which Y1 deliberately left as a record in the same session: it wraps a `Hand` too,
 but it has nothing to defend, and in TypeScript a class without a `#` field is structurally typed
 anyway — so promoting it would have bought a pass-through layer and no nominal identity. *What
 earns a class is something to defend.*
@@ -334,10 +356,22 @@ union (`DeckFetchFailure`, `DeckParseFailure`) plus context. `isWorthRetrying` s
 until the retry policy has an opinion about it. Same trick as `payout`'s `assertNever(outcome)` in
 `table.ts`.
 
+**A seat is paid by identity, not by position (Y2).** `Table.open` mints a `Symbol` per seat;
+`LiveRound.deal` is handed those seats as `Identity`s and carries the id onto every `Player`;
+`Table.settle` looks the outcome up by id. The dealer has no identity and needs none — it leaves the
+round as a bare `Hand`, and `render.ts` supplies the name from `DEALER_NAME`, which A12 fixed as a
+constant. The point is not that the lookup is safer than an index —
+it is that the correlation survives **reordering**, which an index cannot: a player moves between
+`#remaining` and `#acted` during the round, so seat order was previously preserved by an argument
+rather than by a check. Where the lookup can still fail, `settle` throws rather than paying zero. The full argument, including why a `symbol` beat a `#`-field class here and why the
+name was not made the key, is in `DESIGN.md`.
+
 **`NonEmptyArray<T>` is the smallest generic that earns its keep.** `readonly [T, ...T[]]` lets
-`LiveRound.active` return `Participant` rather than `Participant | undefined` under
+`LiveRound.active` return `Player` rather than `Player | undefined` under
 `noUncheckedIndexedAccess`, and lets `Table` promise at least one seat. `mapNonEmpty` exists because
-plain `.map` erases the guarantee back to a normal array.
+plain `.map` erases the guarantee back to a normal array. Y2 removed its `index` argument: once
+`settle` stopped pairing by position, nothing read one, and a position is no longer there to reach
+for.
 
 **`render.ts` never imports `LiveRound`.** It declares its own `LiveTable` shape — a dealer upcard,
 the players, the active one — and a `LiveRound` satisfies it structurally without either file

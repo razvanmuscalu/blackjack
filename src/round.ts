@@ -1,5 +1,5 @@
 import { type Card } from "./card.ts";
-import { DEALER_NAME, Dealer, type DealerUpcard } from "./dealer.ts";
+import { Dealer, type DealerUpcard } from "./dealer.ts";
 import { DeckCursor } from "./deck.ts";
 import { Hand } from "./hand.ts";
 import { type NonEmptyArray } from "./non-empty.ts";
@@ -7,15 +7,19 @@ import { decideOutcome, type Outcome } from "./outcome.ts";
 
 const CARDS_PER_HAND = 2;
 
-export type Participant = {
+export type PlayerId = symbol;
+
+export type Identity = {
+  readonly id: PlayerId;
   readonly name: string;
-  readonly hand: Hand;
 };
 
-export type SettledPlayer = Participant & { readonly outcome: Outcome };
+export type Player = Identity & { readonly hand: Hand };
+
+export type SettledPlayer = Player & { readonly outcome: Outcome };
 
 export type RoundResult = {
-  readonly dealer: Participant;
+  readonly dealerHand: Hand;
   readonly players: readonly SettledPlayer[];
 };
 
@@ -33,13 +37,13 @@ export class SettledRound {
 
 export class LiveRound {
   #dealer: Dealer;
-  #acted: readonly Participant[];
-  #remaining: NonEmptyArray<Participant>;
+  #acted: readonly Player[];
+  #remaining: NonEmptyArray<Player>;
   #cursor: DeckCursor;
 
   private constructor(
-    acted: readonly Participant[],
-    remaining: NonEmptyArray<Participant>,
+    acted: readonly Player[],
+    remaining: NonEmptyArray<Player>,
     dealer: Dealer,
     cursor: DeckCursor,
   ) {
@@ -53,16 +57,16 @@ export class LiveRound {
     return this.#dealer.upcard;
   }
 
-  get active(): Participant {
+  get active(): Player {
     return this.#remaining[0];
   }
 
-  get players(): readonly Participant[] {
+  get players(): readonly Player[] {
     return [...this.#acted, ...this.#remaining];
   }
 
-  static deal(deck: readonly Card[], playerNames: readonly string[]): Round {
-    let players: readonly Participant[] = playerNames.map((name) => participant(name, new Hand()));
+  static deal(deck: readonly Card[], identities: readonly Identity[]): Round {
+    let players: readonly Player[] = identities.map((who) => withHand(who, new Hand()));
     let dealer = Dealer.seated();
     let cursor = new DeckCursor(deck);
 
@@ -72,11 +76,8 @@ export class LiveRound {
     }
 
     if (dealer.isBlackjack()) {
-      const [hand] = dealer.playOut(cursor);
-      return new SettledRound({
-        dealer: participant(DEALER_NAME, hand),
-        players: allLose(players),
-      });
+      const [dealerHand] = dealer.playOut(cursor);
+      return new SettledRound({ dealerHand, players: allLose(players) });
     }
 
     return LiveRound.#advance([], players, dealer, cursor);
@@ -106,8 +107,8 @@ export class LiveRound {
   }
 
   static #advance(
-    acted: readonly Participant[],
-    remaining: readonly Participant[],
+    acted: readonly Player[],
+    remaining: readonly Player[],
     dealer: Dealer,
     cursor: DeckCursor,
   ): Round {
@@ -119,29 +120,29 @@ export class LiveRound {
   }
 
   static #dealerPlays(
-    players: readonly Participant[],
+    players: readonly Player[],
     dealerAtDeal: Dealer,
     cursorAtTurn: DeckCursor,
   ): SettledRound {
     const [dealerHand] = dealerAtDeal.playOut(cursorAtTurn);
 
     return new SettledRound({
-      dealer: participant(DEALER_NAME, dealerHand),
+      dealerHand,
       players: players.map((player) => withOutcome(player, decideOutcome(player.hand, dealerHand))),
     });
   }
 }
 
-function dealTo(player: Participant, cursor: DeckCursor): [Participant, DeckCursor] {
+function dealTo(player: Player, cursor: DeckCursor): [Player, DeckCursor] {
   const [card, next] = cursor.draw();
-  return [participant(player.name, player.hand.add(card)), next];
+  return [withHand(player, player.hand.add(card)), next];
 }
 
 function dealToEach(
-  players: readonly Participant[],
+  players: readonly Player[],
   cursor: DeckCursor,
-): [readonly Participant[], DeckCursor] {
-  const dealt: Participant[] = [];
+): [readonly Player[], DeckCursor] {
+  const dealt: Player[] = [];
   let next = cursor;
 
   for (const player of players) {
@@ -153,14 +154,14 @@ function dealToEach(
   return [dealt, next];
 }
 
-function allLose(players: readonly Participant[]): readonly SettledPlayer[] {
+function allLose(players: readonly Player[]): readonly SettledPlayer[] {
   return players.map((player) => withOutcome(player, "lose"));
 }
 
-function participant(name: string, hand: Hand): Participant {
-  return { name, hand };
+function withHand(who: Identity, hand: Hand): Player {
+  return { id: who.id, name: who.name, hand };
 }
 
-function withOutcome(player: Participant, outcome: Outcome): SettledPlayer {
+function withOutcome(player: Player, outcome: Outcome): SettledPlayer {
   return { ...player, outcome };
 }

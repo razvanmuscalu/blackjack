@@ -2,8 +2,8 @@ export type NonEmptyArray<T> = readonly [T, ...T[]];
 
 export function mapNonEmpty<T, U>(
   items: NonEmptyArray<T>,
-  transform: (item: T, index: number) => U,
+  transform: (item: T) => U,
 ): NonEmptyArray<U> {
   const [first, ...rest] = items;
-  return [transform(first, 0), ...rest.map((item, index) => transform(item, index + 1))];
+  return [transform(first), ...rest.map((item) => transform(item))];
 }

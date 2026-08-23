@@ -42,7 +42,7 @@ right, and here is why" — provided the why is written into `DESIGN.md`.
 
 | # | Finding | Task |
 |---|---|---|
-| 1 | `Table.settle` pairs seats to players **by array index**, and pays zero on a miss | **Y2** |
+| 1 | `Table.settle` pairs seats to players **by array index**, and pays zero on a miss | **Y2** — closed |
 | 2 | `game.ts` carries four responsibilities and has grown to 216 lines | **Y1** — closed |
 | 3 | `Participant`/`RoundResult` are bags acted on by free functions — promote, or accept as DTOs? | **Y1** — closed, as records |
 | 4 | `LiveRound.deal` mutates `player.hand` in a local loop | **Y1** — closed |
@@ -184,7 +184,78 @@ are for.
 
 ---
 
-## Y2 — Identity instead of index at the round/table seam
+## Y2 — Identity instead of index at the round/table seam — **landed**
+
+**What it decided.** Option 2, with option 3's throw as the residue. `Table.open` mints a `Symbol`
+per seat; `LiveRound.deal` takes `Identity`s rather than names; every `Player` carries the id;
+`settle` looks the outcome up by it. Three declarations in `round.ts` (`PlayerId`, `Identity`,
+`Player = Identity & { hand }`), two throws in `table.ts`, one word in `main.ts`, and `render.ts`
+untouched by the identity work — which is this task's own test that the identity landed in the right
+place. A second pass then reshaped `RoundResult` and did touch it; see the fourth deviation.
+
+**The finding was worse than the audit stated, and that is what settled the option.** An index is
+silent on a miss — the half the audit named — but it is also *blind to a reordering*, and a player
+moves between `#remaining` and `#acted` mid-round, so seat order held by an argument rather than by a
+check. A permutation would have paid the right amounts to the wrong people. That rules out option 3
+on its own: a length check cannot see a permutation.
+
+**Three sub-decisions, each with a question behind it worth answering out loud.**
+
+- **`symbol`, not a `#`-field class.** Both were written out and compiled side by side. A class buys
+  exactly one thing — an object literal cannot be annotated as one, where any symbol satisfies
+  `symbol` — and collecting on it needs a *second* identity type for the first to be confused with.
+  Both are equally unforgeable at runtime, because unforgeability is a *runtime* property and a `#`
+  field is the only **nominal** thing in the language. That distinction corrects a sentence Y1 left
+  in `DESIGN.md`, and the sentence is left in place with the correction beside it.
+- **A brand was reopened and re-declined.** The X-series turned branded primitives down because they
+  "would guard against a bug this program does not have"; the audit found the bug, so the premise was
+  gone and the conclusion had to be re-argued rather than inherited. It survives for a new reason: a
+  brand is castable, so a forged value can be made *equal* to a real one, which defeats a lookup
+  rather than failing it. A fresh `Symbol()` can only miss.
+- **Option 1 was declined, and `REQUIREMENTS.md` is unchanged as the proof.** Matching by name is
+  cheaper and touches one file, but it needs `Table.open` to reject duplicates — a new assumption and
+  a new user-visible rejection, invented so that an implementation detail could work. No A-number was
+  added, and two seats named `Ivar` still play and are still paid separately.
+
+**Four deviations from the plan below, all recorded rather than quiet.** The task proposed
+`Table.names` be replaced by a narrowed getter; it was **deleted** instead — a `Seat` satisfies
+`Identity` structurally, so `main.ts` passes `table.seats`, the same trick `render.ts` plays with
+`LiveTable`. The count check runs *after* the per-seat pass rather than before it: placed first it
+catches a dropped player and reports it as the opposite failure. And a `SettlementError` class with a
+reason union was built and then **taken back out** — it contradicted this task's own rejection of the
+branded primitive, since nothing reads the reason and a union nothing consumes is documentation
+rather than a mechanism. Two plain `Error`s remain, beside `assertNever`'s. A reversal is a result.
+
+**The fourth deviation is the largest, and it came from reading the result back.** `RoundResult.dealer`
+was typed `Participant` — the same shape as a seated player, id and all — while the dealer was a
+`Dealer` class everywhere else. A12 makes the dealer's name a constant, so that record carried one
+field that varies and one that cannot; it became **`dealerHand: Hand`**, and `render.ts` builds the
+line from `DEALER_NAME`, which it takes from `dealer.ts` rather than through the round. Four things
+fell out: the `Dealer`/`Participant` conflation went, `const DEALER` went, the dealer stopped carrying
+an id it never used, and `Participant` — left with no non-player consumer — was renamed. The three
+types are now named after the states they mark rather than roles to memorise: `Identity` (seated, no
+cards), `Player` (dealt), `SettledPlayer` (finished), with `withHand` beside `withOutcome` as the two
+transitions. Same count, less to hold in your head.
+
+**This crossed the task's own scope line, and the distinction is worth keeping.** Y2 said `render.ts`
+should not need to change, *"and if it does, the identity has been put in the wrong place."* It
+changed — but not for that reason: the identity work left it untouched, which eighteen byte-identical
+runs proved before the second pass began. What changed it was a later decision to reshape
+`RoundResult`. A scope line that gets quietly redefined when it fails is not a test.
+
+**Evidence.** Eighteen scripted scenarios pinned before the change and diffed byte-for-byte after —
+stdout, stderr and exit code separately, all identical — including one with two seats both named
+`Ivar` taking different outcomes, which is the run option 1 would have had to reject. Both throws were
+**run, not argued**: `#dealerPlays` was temporarily made to drop a player and then to settle each one
+twice, and each produced its own message on stderr with exit 1 and an empty stdout, where the old code
+paid zero and printed a standings table. Eight `@ts-expect-error` claims compiled with the positives
+beside them, including that a `Seat` satisfies `readonly Identity[]` and that `mapNonEmpty` no longer
+offers a position to pair by. A second scratch file compiled the declined `#`-field class next to the
+`symbol`, which is what turned that rejection from a preference into a measurement. The ninth claim is recorded as **absent by design**:
+`table.settle(someoneElsesRound)` type-checks, and compiling that is what proves the throw is
+load-bearing rather than defensive. The second pass re-ran all of it — eighteen scenarios identical
+again, both throws re-exercised, and one claim added: `result.dealer` no longer exists, so nothing can
+mistake the dealer for a seated player.
 
 **The finding.** `Table.settle` walks its own seats and reaches into `result.players` **by position**.
 Two files agree on ordering by convention; nothing checks it. An unmatched index pays zero and says
@@ -224,7 +295,8 @@ the more honest identity in TypeScript, and whether the id can be made *unforgea
 
 **Scope.** `src/table.ts`, `src/round.ts` (Y1's rename), `src/main.ts`, and whichever module owns the
 identity. `render.ts` prints names and should not need to change — if it does, the identity has been
-put in the wrong place.
+put in the wrong place. *(It did change, in the second pass, and for a different reason. See the
+fourth deviation above.)*
 
 **Depends on.** Y1, for what `Participant` is.
 

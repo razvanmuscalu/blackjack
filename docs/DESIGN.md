@@ -26,7 +26,7 @@ the further out the two impure modules sit, the more of the program is trivially
 |---|---|---|
 | `src/card.ts` | the deck schema, the `Card`/`Suit`/`Rank` types derived from it, `parseDeck`, `formatCard` | pure |
 | `src/hand.ts` | `score`, `isBlackjack`, `isBust` — the `Hand` class that owns all three (X4) | pure |
-| `src/round.ts` | `LiveRound` and `SettledRound`, the two states a round can be in (X7), and the `Participant`/`RoundResult` types they produce — turn order and nothing else, since Y1 | pure |
+| `src/round.ts` | `LiveRound` and `SettledRound`, the two states a round can be in (X7), and the `Identity`/`Player`/`SettledPlayer`/`RoundResult` types they produce — turn order and nothing else, since Y1 | pure |
 | `src/deck.ts` | `DeckCursor` and `DeckExhaustedError` (Y1) — a position in a dealt deck | pure |
 | `src/dealer.ts` | `Dealer`, `DealerUpcard`, `DEALER_NAME` (Y1) — who the dealer is, when they stop drawing, and what they show | pure |
 | `src/outcome.ts` | `Outcome` and `decideOutcome` (Y1) — the comparison rules, over two hands | pure |
@@ -73,7 +73,7 @@ comment.
 | `dealer.ts` — `Dealer.upcard`, `#hand` | R6 (the hole card), F2 |
 | `outcome.ts` — `decideOutcome` | R7, R11, R13, F3, F4, F8 |
 | `deck.ts` — `DeckCursor`, `DeckExhaustedError` | A2, A8 |
-| `render.ts` — `formatParticipant`, `renderResult` | R15, A6, A7, A10, F8 |
+| `render.ts` — `formatPlayer`, `formatDealerLine`, `renderResult` | R15, A6, A7, A10, F8 |
 | `render.ts` — `formatDealerUpcard`, `renderLiveRound` | F2 (invented format), R6, R12, R15 |
 | `render.ts` — `renderStandings` | F6 (invented format) |
 | `cli.ts` — `parseArgs` | R1, R2, A3, F8 |
@@ -299,7 +299,7 @@ the input array untouched, so a test can reuse a deck fixture across cases. On `
 `DeckCursor`'s `#drawn` (X1) and the fixture argument is on credit with the rest of the suite; the
 bounds check and the untouched input are unchanged.
 
-**The result types are declared in `round.ts`** (`game.ts` before Y1)**.** `Participant` and
+**The result types are declared in `round.ts`** (`game.ts` before Y1)**.** `Player` and
 `RoundResult` live with the function that constructs them rather than in a shared `types.ts`.
 `render.ts` and `main.ts` import them from there, which is the honest direction of the dependency:
 they consume a round's result, and nothing else in the program produces one. A types module would
@@ -482,6 +482,12 @@ and `tableIsOpen` became `Table.open`, `Table.settle` and `Table.isOpen`, over a
   which silently degrades to `string[]` one call short of the deal. Routing it through `mapNonEmpty`
   keeps the guarantee, which is what `non-empty.ts` was built for.
 
+  *Y2 deleted the getter, and that is not a reversal of this argument.* Once `LiveRound.deal` takes
+  entrants rather than names, `main.ts` writes `LiveRound.deal(deck, table.seats)` — no `.map` at the
+  call site, so there is no longer a projection to degrade. The guarantee this bullet protects moved
+  from being *re-established* by `mapNonEmpty` to never being *dismantled*, which is the stronger
+  version of it. `NonEmptyArray<Seat>` remains a fact about a `Table`.
+
 - **The rules are injected, because otherwise the class is lying about its name.** The first version
   of `Table` kept `STAKE = 10` and `STARTING_CHIPS = 100` as module consts, and the argument for that
   was about namespacing — a `static readonly Table.STAKE` is a class used as a namespace, which is
@@ -514,10 +520,11 @@ and `tableIsOpen` became `Table.open`, `Table.settle` and `Table.isOpen`, over a
   `parseArgs` surface and new failure modes for a knob nothing has asked for; what this buys is that
   adding it later is a small change rather than a reshape.
 
-The honest limit of the whole edit is that `settle` still pairs seats to players by array index and
-still carries the `undefined` branch X2 left there. Closing it means threading `NonEmptyArray` through
-`game.ts`, which X2 considered and declined on the record; a class around the seats does not change
-that argument.
+The honest limit of the whole edit was that `settle` still paired seats to players by array index and
+still carried the `undefined` branch X2 left there. **Y2 closed it** — see *A seat and a participant
+share an identity, not a position* below. The prediction here was that closing it meant threading
+`NonEmptyArray` through `game.ts`; that turned out to be the wrong shape of fix, and the right one
+threads an identity instead and leaves the array types alone.
 
 **The dealer's hole card is unreachable during a live round.** *(`backlog-exploration` only.)*
 `LiveRound` holds the dealer as `#dealer` and exposes only a `dealerUpcard` getter returning
@@ -718,10 +725,20 @@ reasons, and the second is the one a Java reflex gets wrong about TypeScript:
   "what does this class defend?" would have no answer. `RoundResult`'s invariant is *every player has
   an outcome*, and the type already says that.
 
-*The door this leaves open, deliberately:* Y2 has to decide what a seat's identity is, and a `#`
-field is the only unforgeable thing in the language. If that identity needs to be unforgeable, some
-class will hold it — but it will be minted by `table.ts` and merely *carried* by a `Participant`,
-which does not reopen this decision.
+*The door this leaves open, deliberately:* Y2 has to decide what a seat's identity is. **Y2 walked
+through it and found the sentence that stood here was wrong**, which is worth leaving in place rather
+than quietly correcting. It read: *"a `#` field is the only unforgeable thing in the language, so if
+that identity needs to be unforgeable, some class will hold it."* That conflates two properties. A
+`#` field is the only **nominal** thing in the language; **unforgeability is a runtime property**, and
+`Symbol()` has it too — no second call produces an equal value. No class holds the identity, and the
+half of the prediction that held is the half that mattered: it is minted by `table.ts` and merely
+*carried* by a `Participant`, which did not reopen this decision.
+
+*Vocabulary note, for reading the entries above.* Y2's second pass renamed `Participant` to `Player`
+and `Entrant` to `Identity` — see *The dealer is not a player* below. Entries written before it keep
+the vocabulary they were written in, the same way `game.ts` still appears in entries that predate
+Y1's split. The decision this entry records is unaffected by what the type is called: `Player` is
+still a record, for the three reasons above.
 
 **The deal assigns nothing after construction (Y1).** `LiveRound.deal` used to build
 `readonly { name, hand: Hand }[]` and reassign `player.hand` once per card — the one lapse in an
@@ -752,6 +769,168 @@ array of hands and writes `hands[seat]`, which reintroduces exactly the lookup X
 removing (*Unreachable branches are handled, not asserted*). `dealTo` reuses the existing
 `participant` constructor, and `#hit` now calls it too — the deal and a hit were already the same
 operation, and only one of them said so.
+
+**A seat and a participant share an identity, not a position (Y2).** *(`backlog-exploration` only.)*
+`Table.settle` used to walk its own seats and reach into `result.players` **by array index**, paying
+zero and saying nothing on a miss. Two modules agreed on ordering by convention and nothing checked
+it. The audit named this; X7 named it too and declined to fix it.
+
+It was wrong in two ways rather than one, and the second is the one that costs money. The silent
+`undefined` branch is the obvious half. The other half is that an index cannot detect a
+**reordering** at all — and `LiveRound` moves a player from `#remaining` to `#acted` on a stand or a
+bust, so seat order was preserved by an argument rather than by a check. A permutation would have
+paid the right amounts to the wrong people, in silence, and no amount of bounds-checking an index
+would have noticed.
+
+The fix is an identity minted by `table.ts` and carried through the round:
+
+```ts
+export type PlayerId = symbol;
+export type Identity = { readonly id: PlayerId; readonly name: string };
+export type Player = Identity & { readonly hand: Hand };
+```
+
+**Why `Identity` exists, rather than an id on `Player` alone.** This is the question to expect,
+because the extra declaration looks like ceremony. What `deal` receives must not have a hand. Were
+the caller to hand over `Player`s, `deal` would either trust hands it did not create or rebuild them —
+and if it rebuilds them, the field it was given was never used. The absent field *is* the guarantee
+that the round creates every hand, and it is the same guarantee `deal(deck, names)` used to get for
+free from the fact that strings do not have hands. `table.ts` would also have gained **value** imports
+of `Hand` and the player constructor, where every import it has today is type-only.
+
+**Why `id` on both, rather than `Seat.id` and `Player.seatId`.** `table.ts` imports `round.ts` and
+nothing goes back, so a type declared in `round.ts` may only use vocabulary the rules own — and a seat
+is a table concept. Nothing links the two `id` fields by convention either: `PlayerId` is the only
+identity type in the program, and the compiler is what relates them.
+
+*The other half of this argument was deleted rather than kept, and the deletion is the point.* The
+first version of this entry also argued that `seatId` would force `Player` to split, "because the
+dealer has an identity but no seat" — which was true of a `RoundResult` that carried the dealer as a
+participant-shaped record. It no longer does; see *The dealer is not a player* below. An argument
+that survives only because of a shape you have since removed is not an argument.
+
+**Why a `symbol`, and the two rejections behind it.** Reference identity is what does the work: no
+second call to `Symbol()` produces an equal value, so the only way to hold a seat's id is to have
+been given it.
+
+- **A class with a `#` field** is the codebase's own precedent for nominal typing (`DeckCursor`).
+  Both candidates were written out and compiled side by side rather than compared in prose, and the
+  comparison is short. The class is genuinely nominal — an object literal annotated as one is
+  rejected, and a `private constructor` keeps minting inside the module — where **any** symbol
+  satisfies `type PlayerId = symbol`. That is the whole of the difference, and collecting on it needs
+  a *second* identity type for the first to be confused with; this program has one. Everywhere else
+  they are equal: neither can be forged into a value that is `===` to a real one, and both are Map
+  keys, which is all `settle` asks. Declined for a module and a private constructor bought nothing.
+- **A branded primitive** (`string & { __brand }`) **reopens a rejection the X-series recorded as
+  closed**, and the reopening is the interesting part. That entry — now only at
+  `git show 3dbeafe:docs/TASKS.md` — turned it down because branding "would guard against a bug this
+  program does not have". The audit found the bug, so the premise is gone and the conclusion has to
+  be re-argued rather than inherited. It survives for a different reason: **a brand is castable**, so
+  `"Ivar" as PlayerId` compiles and a forged value can be made *equal* to a real one, which defeats a
+  lookup instead of failing it. A fresh `Symbol()` can only ever miss. Branding is documentation
+  where a symbol is a mechanism.
+
+**Matching by name was the other real candidate, and it is cheaper.** It needs no new type and no
+change outside `table.ts` — but `parseArgs` accepts `Ivar Ivar`, so the name is not a key until
+`Table.open` is made to reject duplicates. That is a new assumption in `REQUIREMENTS.md` and a new
+user-visible rejection: a rule invented so that an implementation detail could work. `REQUIREMENTS.md`
+is **unchanged by this task**, which is the clearest statement of what option 2 bought, and two seats
+named `Ivar` still play and are still paid separately.
+
+**The residue, stated rather than dressed up.** This makes the wrong pairing *detected*, not
+unconstructible. Two independently built lists cannot be made to correspond by a type — there is no
+compile-time claim that a seat's id appears in the result, and a scratch file compiled the proof of
+it: `table.settle(someoneElsesRound)` type-checks. So `settle` checks rather than trusts, under
+`card.ts`'s phrase *handled rather than asserted*, and it is a bijection or a throw:
+
+- **A seat the round returned no outcome for.** Checked per seat, so the message names the seat.
+- **More settled players than seats** — someone played and would be paid nothing. Checked *after* the
+  per-seat pass rather than before it, because a count check placed first catches a *dropped* player
+  and reports it as the opposite failure.
+
+**Both throw a plain `Error`, and the first draft of this got it wrong.** That draft gave them a
+`SettlementError` class with a `SettlementFailure` reason union, on the grounds of consistency with
+`DeckParseError` and `DeckFetchError`. It contradicted the paragraph directly above it. The reason
+this codebase gives an error a reason union is written down — *"the tests do need to tell the failures
+apart, and asserting on message substrings couples the suite to prose"* — and **this branch deleted
+the suite**. Nothing reads the reason: not a test, not `main.ts`, which prints `.message` and exits.
+A union nothing consumes is documentation, which is the exact ground the branded primitive was
+rejected on four paragraphs earlier. Same test, and it has to be answered the same way both times.
+
+What is left is the shape `table.ts` already had for an invariant that holds by construction:
+`assertNever` throws a plain `Error` a few lines below. These are not typed failures a caller might
+branch on; they are checks that a correspondence held. `DeckExhaustedError` keeps its class for the
+reason it always had — A8 is a documented assumption about input that arrives from outside.
+
+Both branches are unreachable from the CLI today, and both were **run** rather than argued:
+`#dealerPlays` was temporarily made to drop a player and then to settle each one twice, and each
+produced its message on stderr with exit 1 and an empty stdout, where the old code paid zero and
+printed a standings table.
+
+**The cost.** A `symbol` does not survive JSON or `structuredClone`. Nothing here serialises a
+`RoundResult`, and if anything ever did — a round settled by another process — that is the one case
+where the branded string rejected above would win instead.
+
+*A side-effect worth naming:* `mapNonEmpty`'s `index` argument now has no caller, and was removed. A
+position is no longer available to reach for in the one place that used to pair by one.
+
+**The dealer is not a player, and `RoundResult` now says so (Y2, second pass).**
+*(`backlog-exploration` only.)* The first version of Y2 left `RoundResult.dealer` typed
+`Participant` — the same shape as a seated player, id and all — while the dealer was a `Dealer` class
+everywhere else in the program. The same actor was two different things depending on which line you
+were reading, and the only reason was convenience: `Dealer` conceals, so `playOut` hands back a bare
+`Hand`, and `RoundResult` needed *some* shape for `render.ts` to print a line from, so it borrowed
+the one that already existed.
+
+The fix is one field, and it turns on a fact A12 already settled:
+
+```ts
+readonly dealerHand: Hand;        // was: readonly dealer: Participant
+```
+
+**The dealer's name is a constant.** A12 fixed it as the literal `Dealer` and says *"not
+configurable — nothing suggests it should be"*. So the record was carrying one field that varies and
+one that cannot, and the one that cannot belongs to `dealer.ts`. `render.ts` — which already imported
+from `dealer.ts` for `DealerUpcard` — takes `DEALER_NAME` from there and builds the line in
+`formatDealerLine`. The gain is not the field count: **`round.ts` no longer imports `DEALER_NAME` at
+all**, so the dealer's name is now read only by the two modules that print a dealer, instead of
+travelling through a module with no opinion about names.
+
+Four things fell out of that one change, and the fourth is why it was worth doing:
+
+- **The `Dealer`/`Participant` conflation is gone.** There is exactly one dealer type, and it is the
+  class that conceals.
+- **`const DEALER` is gone.** It existed only to satisfy a field the dealer had no use for, and it
+  had to live in `round.ts` rather than beside `DEALER_NAME`, because `dealer.ts` naming the identity
+  type would have drawn the first cycle into the module graph. A constant whose *location* is decided
+  by a cycle it would otherwise cause is a constant that should not exist.
+- **The dealer stops carrying an `id`.** It never used one; only seats are looked up.
+- **`Participant` lost its last non-player consumer, so it could be renamed.**
+
+**The types are now named after states, not roles.** `Entrant`/`Participant`/`SettledPlayer` were
+three role nouns that had to be memorised before the pipeline could be read — the objection was
+raised as *"the more of these we introduce, the harder it becomes to reason about the program"*, and
+it was right about the names without being right about the count. The count is unchanged:
+
+```ts
+export type Identity      = { id, name };            // seated, no cards
+export type Player        = Identity & { hand };     // dealt
+export type SettledPlayer = Player & { outcome };    // finished
+```
+
+Each name is now readable off the transition it marks, and each transition is a thing the compiler
+enforces: a hand cannot be smuggled into `deal`, and an unsettled player cannot reach `Table.settle`.
+The two constructors were renamed to match — `withHand(identity, hand)` beside the existing
+`withOutcome(player, outcome)`, so the two state changes read alike. `withHand` rather than the
+obvious `player(…)` for a dull reason worth knowing: `dealTo`'s parameter is named `player`, and it
+would have shadowed the function.
+
+**This crossed Y2's own scope line, and the reason matters.** The task said *"`render.ts` prints names
+and should not need to change — if it does, the identity has been put in the wrong place."* It
+changed. But the identity work itself left it untouched, which eighteen byte-identical pinned runs
+proved before this pass began; what changed it was a later decision to reshape `RoundResult`. The
+test was for identity placement and identity placement passed it. Recording the distinction is the
+difference between a scope line that means something and one that gets quietly redefined.
 
 ## Testing strategy
 
