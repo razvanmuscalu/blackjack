@@ -1,6 +1,7 @@
 # F9 — Several rounds from one deck
 
-Implementation notes for [`BACKLOG.md`](BACKLOG.md) **F9**. Declarations and call sites only.
+Implementation notes for [`BACKLOG.md`](BACKLOG.md) **F9**. The diffs below were applied to a copy
+of `src/`, typechecked and run — see *Verify*.
 
 | | |
 |---|---|
@@ -25,7 +26,7 @@ classDiagram
     class Shoe {
         <<new>>
         +opening(DeckSource, number)$ Shoe
-        +next(number) Promise~DeckCursor and Shoe~
+        +next(number) Promise~DeckCursor~
         +after(DeckCursor) Shoe
     }
 
@@ -66,133 +67,207 @@ classDiagram
 Module count goes 12 → 13, and *ten of twelve pure* becomes *eleven of thirteen*: `Shoe` holds a
 `DeckSource`, so it is I/O like `main.ts` and `deck-source.ts`.
 
-## `deck.ts` — one member
+## `src/deck.ts`
 
 ```diff
-  export class DeckCursor {
-    #deck: readonly Card[];
-    #drawn: number;
-
-    constructor(deck: readonly Card[], drawn = 0)
-    draw(): [Card, DeckCursor]          // throws DeckExhaustedError
-+   get remaining(): number             // #deck.length - #drawn
-  }
+     this.#drawn = drawn;
+   }
+ 
++  get remaining(): number {
++    return this.#deck.length - this.#drawn;
++  }
++
+   draw(): [Card, DeckCursor] {
+     const card = this.#deck.at(this.#drawn);
+     if (card === undefined) {
 ```
 
-Still pure, still synchronous, still knows nothing about where cards come from. See
-*Why the refill is not inside `draw()`* below.
+Still pure, still synchronous, still knows nothing about where cards come from — see *Why the refill
+is not inside `draw()`*.
 
-## `shoe.ts` — new
+## `src/shoe.ts` — new file, complete
 
 ```ts
-import { type Card } from "./card.ts";
 import { DeckCursor } from "./deck.ts";
 import { type DeckSource } from "./deck-source.ts";
 
 export class Shoe {
   #source: DeckSource;
   #cursor: DeckCursor;
-  #cardsPerSeat: number;
+  #cardsPerHand: number;
 
-  private constructor(source: DeckSource, cursor: DeckCursor, cardsPerSeat: number);
+  private constructor(source: DeckSource, cursor: DeckCursor, cardsPerHand: number) {
+    this.#source = source;
+    this.#cursor = cursor;
+    this.#cardsPerHand = cardsPerHand;
+  }
 
-  static opening(source: DeckSource, cardsPerSeat: number): Shoe;
+  static opening(source: DeckSource, cardsPerHand: number): Shoe {
+    return new Shoe(source, new DeckCursor([]), cardsPerHand);
+  }
 
-  /** A cursor with enough cards for one round at `seats` seats, fetching a deck if not. */
-  next(seats: number): Promise<[DeckCursor, Shoe]>;
+  async next(seats: number): Promise<DeckCursor> {
+    if (this.#cursor.remaining >= (seats + 1) * this.#cardsPerHand) {
+      return this.#cursor;
+    }
+    return new DeckCursor(await this.#source.nextDeck());
+  }
 
-  /** Take the spent cursor back, so the next round continues where this one stopped. */
-  after(spent: DeckCursor): Shoe;
+  after(spent: DeckCursor): Shoe {
+    return new Shoe(this.#source, spent, this.#cardsPerHand);
+  }
 }
 ```
 
-`Shoe` is the only place that knows the refill rule. `main.ts` does not carry a threshold, and
-`round.ts` never learns that decks are fetched at all.
+An empty `DeckCursor` is the opening state, so the first `next` always fetches and there is no
+`undefined` to guard. `next` reads; `after` is what advances the shoe — the same immutable style as
+`Table.settle`.
 
-## `round.ts` — two signatures
+## `src/round.ts`
 
 ```diff
-  export class LiveRound {
--   static deal(deck: readonly Card[], identities: readonly Identity[]): Round
-+   static deal(cursor: DeckCursor, identities: readonly Identity[]): Round
-
-    apply(action: PlayerAction): Round
-    get dealerUpcard(): DealerUpcard
-    get active(): Player
-    get players(): readonly Player[]
-  }
-
-  export class SettledRound {
-    readonly result: RoundResult;
-+   readonly cursor: DeckCursor;
-  }
+-import { type Card } from "./card.ts";
+ import { Dealer, type DealerUpcard } from "./dealer.ts";
+ import { DeckCursor } from "./deck.ts";
+ import { Hand } from "./hand.ts";
+@@
+ export class SettledRound {
+   readonly result: RoundResult;
++  readonly cursor: DeckCursor;
+ 
+-  constructor(result: RoundResult) {
++  constructor(result: RoundResult, cursor: DeckCursor) {
+     this.result = result;
++    this.cursor = cursor;
+   }
+ }
+@@
+-  static deal(deck: readonly Card[], identities: readonly Identity[]): Round {
++  static deal(start: DeckCursor, identities: readonly Identity[]): Round {
+     let players: readonly Player[] = identities.map((who) => withHand(who, new Hand()));
+     let dealer = Dealer.seated();
+-    let cursor = new DeckCursor(deck);
++    let cursor = start;
+ 
+     for (let pass = 0; pass < CARDS_PER_HAND; pass += 1) {
+       [players, cursor] = dealToEach(players, cursor);
+@@
+     if (dealer.isBlackjack()) {
+-      const [dealerHand] = dealer.playOut(cursor);
+-      return new SettledRound({ dealerHand, players: allLose(players) });
++      const [dealerHand, spent] = dealer.playOut(cursor);
++      return new SettledRound({ dealerHand, players: allLose(players) }, spent);
+     }
+ 
+     return LiveRound.#advance([], players, dealer, cursor);
+@@
+     dealerAtDeal: Dealer,
+     cursorAtTurn: DeckCursor,
+   ): SettledRound {
+-    const [dealerHand] = dealerAtDeal.playOut(cursorAtTurn);
++    const [dealerHand, spent] = dealerAtDeal.playOut(cursorAtTurn);
+ 
+-    return new SettledRound({
+-      dealerHand,
+-      players: players.map((player) => withOutcome(player, decideOutcome(player.hand, dealerHand))),
+-    });
++    return new SettledRound(
++      {
++        dealerHand,
++        players: players.map((player) =>
++          withOutcome(player, decideOutcome(player.hand, dealerHand)),
++        ),
++      },
++      spent,
++    );
+   }
+ }
 ```
 
-`identities` is **unchanged**. `Identity = { id: PlayerId; name: string }` is the minimum
-`LiveRound` needs to know about a person, and `table.seats` satisfies it structurally — which is why
-`round.ts` and `table.ts` do not import each other. F9 does not touch that.
+Two notes. **`dealer.ts` does not change.** `playOut` already returns the moved cursor and both
+settle paths already threw it away:
 
-**The moved cursor already exists and is discarded.** Both settle paths write:
-
-```diff
-- const [dealerHand] = dealer.playOut(cursor);
-+ const [dealerHand, spent] = dealer.playOut(cursor);
-```
-
-## `main.ts` — the loop
-
-```diff
-  async function main(): Promise<void> {
-    const { deckUrl, playerNames } = parseArgs(process.argv.slice(2));
-    const prompts = createInterface({ input: process.stdin, output: process.stderr });
-    const answers = prompts[Symbol.asyncIterator]();
-
-    try {
--     const deckSource = deckSourceFor(deckUrl);
-+     let shoe = Shoe.opening(deckSourceFor(deckUrl), MAX_CARDS_PER_HAND);
-      let table = Table.open(playerNames, HOUSE);
-      do {
--       table = await playRound(deckSource, table, answers);
-+       const [cursor, ready] = await shoe.next(table.seats.length);
-+       const [settled, spent] = await playRound(cursor, table, answers);
-+       table = settled;
-+       shoe = ready.after(spent);
-      } while (table.isOpen() && (await askAnotherRound(answers)));
-    } finally {
-      prompts.close();
-    }
-  }
+```ts
+playOut(cursor: DeckCursor): [Hand, DeckCursor]     // unchanged
 ```
 
 ```diff
-  async function playRound(
--   deckSource: DeckSource,
-+   cursor: DeckCursor,
-    table: Table,
-    answers: Answers,
-- ): Promise<Table> {
--   const deck = await deckSource.nextDeck();
--   const round = LiveRound.deal(deck, table.seats);
--   const result =
--     round instanceof SettledRound ? round.result : await askUntilSettled(round, answers);
--   const settled = table.settle(result);
--   process.stdout.write(renderResult(result) + renderStandings(settled.seats));
--   return settled;
-+ ): Promise<[Table, DeckCursor]> {
-+   const round = LiveRound.deal(cursor, table.seats);
-+   const finished =
-+     round instanceof SettledRound ? round : await askUntilSettled(round, answers);
-+   const settled = table.settle(finished.result);
-+   process.stdout.write(renderResult(finished.result) + renderStandings(settled.seats));
-+   return [settled, finished.cursor];
-  }
+- const [dealerHand] = dealerAtDeal.playOut(cursorAtTurn);
++ const [dealerHand, spent] = dealerAtDeal.playOut(cursorAtTurn);
+```
 
-- async function askUntilSettled(liveRound: LiveRound, answers: Answers): Promise<RoundResult>
-+ async function askUntilSettled(liveRound: LiveRound, answers: Answers): Promise<SettledRound>
+F9 is only a change of destructuring at the two call sites. The same is true of `DeckCursor.draw`,
+which has returned `[Card, DeckCursor]` since X1 — the plumbing for this feature was laid by the
+immutability work and never used.
+
+And **`identities` is unchanged**: `Identity = { id, name }` is
+the minimum `LiveRound` needs to know about a person, `table.seats` satisfies it structurally, and
+that is why `round.ts` and `table.ts` do not import each other.
+
+## `src/main.ts`
+
+```diff
+   type DeckSource,
+ } from "./deck-source.ts";
+-import { LiveRound, SettledRound, type RoundResult } from "./round.ts";
++import { DeckCursor } from "./deck.ts";
++import { Shoe } from "./shoe.ts";
++import { LiveRound, SettledRound } from "./round.ts";
+ import { parseAnotherRound, parseArgs, parsePlayerAction } from "./cli.ts";
+@@
+ const DECK_RETRY_DELAY_MS = 250;
++const MAX_CARDS_PER_HAND = 12;
+ const HOUSE: House = { stake: 10, startingChips: 100 };
+@@
+   try {
+-    const deckSource = deckSourceFor(deckUrl);
++    let shoe = Shoe.opening(deckSourceFor(deckUrl), MAX_CARDS_PER_HAND);
+     let table = Table.open(playerNames, HOUSE);
+     do {
+-      table = await playRound(deckSource, table, answers);
++      const cursor = await shoe.next(table.seats.length);
++      const [settled, spent] = await playRound(cursor, table, answers);
++      table = settled;
++      shoe = shoe.after(spent);
+     } while (table.isOpen() && (await askAnotherRound(answers)));
+   } finally {
+     prompts.close();
+@@
+ async function playRound(
+-  deckSource: DeckSource,
++  cursor: DeckCursor,
+   table: Table,
+   answers: Answers,
+-): Promise<Table> {
+-  const deck = await deckSource.nextDeck();
+-  const round = LiveRound.deal(deck, table.seats);
+-  const result =
+-    round instanceof SettledRound ? round.result : await askUntilSettled(round, answers);
+-  const settled = table.settle(result);
+-  process.stdout.write(renderResult(result) + renderStandings(settled.seats));
+-  return settled;
++): Promise<[Table, DeckCursor]> {
++  const round = LiveRound.deal(cursor, table.seats);
++  const finished = round instanceof SettledRound ? round : await askUntilSettled(round, answers);
++  const settled = table.settle(finished.result);
++  process.stdout.write(renderResult(finished.result) + renderStandings(settled.seats));
++  return [settled, finished.cursor];
+ }
+ 
+-async function askUntilSettled(liveRound: LiveRound, answers: Answers): Promise<RoundResult> {
++async function askUntilSettled(liveRound: LiveRound, answers: Answers): Promise<SettledRound> {
+   let turn = liveRound;
+@@
+       const round = turn.apply(action);
+       if (round instanceof SettledRound) {
+-        return round.result;
++        return round;
+       }
+       turn = round;
 ```
 
 `askUntilSettled` returning the `SettledRound` rather than its `result` is the only non-obvious
-edit: today it unwraps to a `RoundResult` and the cursor would be lost there.
+edit: today it unwraps to a `RoundResult`, and the cursor would be lost there.
 
 ## Why the refill is not inside `draw()`
 
@@ -202,7 +277,7 @@ Tempting, and wrong for three reasons.
 |---|---|
 | **`draw()` would have to be `async`** | `DeckSource.nextDeck()` returns a promise, so `await` would spread to `Dealer.draw`, `Dealer.playOut`, `LiveRound.#hit`, `#stand`, `#advance`, `deal` and `apply` — the whole pure core. `DESIGN.md`'s first line is *the whole game is a pure function of the deck*. |
 | **It would reshuffle mid-hand** | A real table finishes the hand it started. Checking before the round is both simpler and the correct rule. |
-| **It would put I/O underneath the rules** | `deck.ts` is layer 1 and pure. Pointing it at `deck-source.ts` would break `CLASS-DIAGRAM.md` §3's claim that nothing points *into* the I/O modules. |
+| **It would put I/O underneath the rules** | `deck.ts` is layer 1 and pure. Pointing it at `deck-source.ts` breaks `CLASS-DIAGRAM.md` §3's claim that nothing points *into* the I/O modules. |
 
 `Shoe` keeps the containment — one place owns the supply of cards — and puts the `await` at the
 round boundary, where `main.ts` already has one.
@@ -211,32 +286,43 @@ round boundary, where `main.ts` already has one.
 
 | Question | Answer |
 |---|---|
-| When? | Inside `Shoe.next`, if `#cursor.remaining < (seats + 1) * #cardsPerSeat` |
-| What is `cardsPerSeat`? | **12**. The lowest card is 2 and an Ace can count 1, so no hand reaches a 13th card without busting first. |
+| When? | Inside `Shoe.next`, if `remaining < (seats + 1) * MAX_CARDS_PER_HAND` |
+| Why 12? | The lowest card is 2 and an Ace can count 1, so no hand reaches a 13th card without busting first. |
 | Partial decks? | Discarded, not concatenated. One fetch, one deck, dealt from the top. |
 | What if it still runs out? | It cannot — the threshold is the guard. `DeckExhaustedError` stays as the assertion that the guard held. |
 
 ## Order of work
 
-1. `deck.ts` — add `remaining`.
-2. `round.ts` — `deal` takes a cursor, `SettledRound` carries one, stop discarding `playOut`'s second element in both settle paths.
+1. `deck.ts` — `remaining`.
+2. `round.ts` — `deal` takes a cursor, `SettledRound` carries one, stop discarding `playOut`'s second element.
 3. `shoe.ts` — new.
-4. `main.ts` — hold a `Shoe`, thread the cursor through `playRound`, widen `askUntilSettled`.
+4. `main.ts` — hold a `Shoe`, thread the cursor, widen `askUntilSettled`.
 5. `DESIGN.md` module table and purity count; `CLASS-DIAGRAM.md` §3 graph; `README.md` — see below.
 
 ## Verify
 
 ```bash
-npm run typecheck
-printf 'stand\ny\nstand\nn\n' | node src/main.ts        # two rounds, one fetch
+npm run typecheck                                        # clean
+printf 'stand\ny\nstand\nn\n' | node src/main.ts         # two rounds, one fetch
 ```
 
 **A README claim changes.** Today: *"a fixed deck is dealt from the top for every round, so a
 multi-round session with one repeats the same hand"*. After F9 the second round continues where the
-first stopped — unless the fixed deck is short enough to trip the threshold, in which case it is
-re-dealt from the top. Fix the sentence, and use it as the test:
+first stopped — unless the deck is short enough to trip the threshold, in which case it is re-dealt.
+Both halves are observable with a 30-card fixed deck:
 
-```bash
-printf 'stand\ny\nstand\nn\n' | node src/main.ts 'deck:[…30 cards…]' Ivar
-# round 2 must show different cards from round 1
+| Run | Threshold | Result |
+|---|---|---|
+| 1 seat, 30 cards | `2 × 12 = 24` ≤ 25 left | round 2 **continues** — different cards |
+| 2 seats, 30 cards | `3 × 12 = 36` > 30 | round 2 **refetches** — identical cards |
+
+```
+$ printf 'stand\ny\nstand\nn\n' | node src/main.ts 'deck:[…30 cards…]' Ivar
+Dealer | 20 | H6,D10,S4          ← before F9 both rounds printed this
+Ivar | 15 | S7,C8 | lose
+Ivar | 90
+
+Dealer | 21 | C9,S2,HJ           ← after F9 round 2 continues the deck
+Ivar | 8 | H5,D3 | lose
+Ivar | 80
 ```
