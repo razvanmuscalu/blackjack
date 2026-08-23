@@ -1,70 +1,139 @@
 # Class diagram
 
-A visual map of `src/` — the twelve modules on one page. Nothing here is new information: it is
-`DESIGN.md`'s module layout drawn instead of described, for talking through in an interview.
+A visual map of `src/` on `backlog-exploration`, and what it added to the frozen `main` submission.
+`DESIGN.md` carries the long arguments; this file is the one to talk through.
 
-Mermaid renders on GitHub, in VS Code with the Markdown Preview Mermaid extension, and at
-<https://mermaid.live> if you want to pan and zoom a big one.
+Conventions, because TypeScript has shapes UML does not:
 
-Three conventions, because TypeScript has shapes UML does not:
-
-- `<<type>>` is a type alias — a shape the compiler checks, with no class behind it. `<<module>>`
-  is a file of exported functions with no state at all.
-- A **dashed** realization arrow (`..|>`) means either "implements this interface" or "is a member
-  of this union type" — the note on each says which. TypeScript unions are not inheritance; the
-  arrow is the closest UML has.
-- **Members without parentheses are properties — a field or a getter, which read identically from
-  outside. Members with parentheses are methods.** Y3 drew this distinction, because until it did,
-  getters were drawn with parentheses like methods and this document could not be used to check the
-  codebase against the accessor rule Y3 decided. Which side of field-versus-getter a property is
-  implemented on is deliberately not shown: no caller can tell.
+- **Record types are not drawn** — §2.1 tables them instead. `<<module>>` is a file of exported
+  functions with no state.
+- **An arrow that repeats a member already printed in its box is not drawn.** What survives is what
+  a box cannot say: union membership, realization, decoration, private state.
+- A **dashed** realization (`..|>`) is "implements this interface" *or* "is a member of this union".
+  TypeScript unions are not inheritance; the arrow is the closest UML has.
+- **Parentheses mean method; no parentheses means property** — a field or a getter, which read
+  identically from outside.
 
 ---
 
-## 1. The whole picture
+## 1. What this branch added to `main`
 
-Public surface only — what one file hands to another. Private fields and helpers are left out on
-purpose: they are how each class keeps its promise, not part of how the pieces fit together.
+`main` is 6 modules and one `playRound(deck, playerName): RoundResult`. This branch is 12 modules
+and a round that is two classes, a table and an interface.
+
+### 1.1 Features
+
+| # | Feature | What it changes |
+|---|---|---|
+| **F1** | Soft aces | An Ace drops 11 → 1 while the hand would bust. `A,A` is 12, not 22 |
+| **F2** | Player agency | `hit` / `stand` per turn, prompted on **stderr**, replacing R10's hardcoded *draw to 17* |
+| **F3** | Dealer stands on 17 | The dealer no longer plays to beat a score they can see |
+| **F4** | Push | A tie is now reachable, and pays nothing |
+| **F5** | Alternating deal | One card round the table, then one to the dealer, twice |
+| **F6** | Chips and rounds | 100 chips, 10 a hand; the table closes when a seat cannot cover the stake |
+| **F8** | Many players | One seat per CLI name |
+| **F10** | Fetch resilience | 5s timeout, 3 attempts, retried only when the failure is transient |
+| — | Repeatable runs | `deck:[…]` in place of a URL plays a literal deck with no network call |
+
+Still deferred: **F7** (split, double down), **F9** (several rounds from one deck).
+**F11** (naturals settled at the deal) was built in X3, verified, and reverted — the type work it
+was meant to justify already justified itself, and F11 was where all the reading cost sat.
+
+**The output format changed**, because F8 broke R15's single winner:
+
+```
+main                                 backlog-exploration
+────────────────────────             ─────────────────────────────
+Winner: Dealer                       Dealer | 21 | C4,DA,HK,D6
+                                     Razvan | 15 | C7,H8 | lose
+Dealer | 27 | S7,S10,CJ
+Razvan | 19 | H9,DK                  Razvan | 90
+```
+
+With several seats the dealer can be ahead of one player and behind another at once, so the
+`Winner:` line is gone and each player's line carries its own outcome. The last line is chips.
+
+### 1.2 Design changes
+
+| Change | Why | Outcome |
+|---|---|---|
+| `readonly` throughout **(X1)** | Three comments asked callers not to mutate arrays handed to them | Copy-defence comments deleted; the only `let`s left are loop locals |
+| `noUncheckedIndexedAccess` **(X2)** | `xs[i]` was typed `T` while being `undefined` at runtime, so the `??` defaults were branches the compiler thought were dead | Every bounds check is one the compiler reads. No `!` in `src/`, and that is the point |
+| `satisfies` + `as const` **(X6)** | `Record<Rank, number>` widened the lookup tables to `number` and left them mutable | `RANK_VALUES.A = 1` no longer compiles — the last mutable state in `src/` closed |
+| No comments in `src/` **(X6)** | 2176 lines of TypeScript, most of it prose that drifts from the code | 799 lines. Reasoning moved to `DESIGN.md`; locality is the stated cost, and `main` keeps every comment |
+| `game.ts` split five ways **(Y1)** | 216 lines, named for *everything not yet placed* | `round` / `dealer` / `deck` / `outcome` / `hand`, each named for one thing |
+| Settle by identity, not index **(Y2)** | `Table.settle` paired seats to players by array position and paid zero on a miss | A `symbol` id survives reordering — and a player *does* move between `#acted` and `#remaining` mid-round |
+| Retry asks the error, not its type **(Y3)** | `RetryingDeckSource` did `instanceof DeckFetchError`, so it was not actually generic over `DeckSource` | A `transient` flag on the error; the decorator names no error class |
+| Accessors given a rule **(Y3)** | `Hand.score` was a field while `isBust()` was a method, for no reason | Getters are projections; methods are questions and transitions |
+
+### 1.3 Types and classes introduced
+
+| Introduced | Kind | On `main` | Why |
+|---|---|---|---|
+| `Hand` **(X4)** | class | free `score`/`isBlackjack`/`isBust` over `Card[]`, plus a `score` field on `Participant` kept in step by hand | A derived field that cannot drift — `score` is computed in the constructor. Also makes F7 cheap: a player holding *hands* is `Hand[]` and nothing else changes shape |
+| `DeckCursor` **(X1)** | class | a `let drawn` closure inside `playRound` | A position in a deck that can be passed and returned. `draw()` yields the card *and* the moved cursor, so nothing mutates |
+| `Dealer` **(Y1)** | class | a bare `Card[]` | The only thing in the game with something to **withhold**. `#hand` is private, `upcard` publishes one card and a count, and `playOut` is the only way to obtain the hand — which is exactly when R6's concealment ends |
+| `LiveRound`, `SettledRound`, `Round` **(X3, X7)** | classes + union | one `playRound()` call | The two states are different *types*: no `isFinished` flag, and no way to ask a settled round for its active player. Both have a `private constructor`, so no caller can assemble an impossible round |
+| `Table`, `Seat`, `House` **(X7)** | class + records | — | Chips across rounds (F6), kept out of the rules. No rule of blackjack reads a chip count |
+| `Outcome`, `decideOutcome` **(Y1)** | union + function | `winner: string` | With several players there is no single winner. Each player carries `win` / `lose` / `push` |
+| `PlayerId`, `Identity` **(Y2)** | `symbol` + record | positional pairing | Reference identity: two players called Ivar are still two seats, and the pairing survives reordering |
+| `Player`, `SettledPlayer` **(X3)** | intersections | `Participant` | `SettledPlayer = Player & { outcome }` — the type says *a player that has been settled*. Deliberately records, not classes: nothing to defend |
+| `DeckSource` + 3 classes **(X5)** | interface | a `fetchDeck()` function | The program's one outward edge. HTTP, fixed-deck, and a retry **decorator** that wraps either — so retry policy stays out of `HttpDeckSource` |
+| `NonEmptyArray<T>` **(X2)** | generic | — | `readonly [T, ...T[]]`. `LiveRound.active` returns `Player`, not `Player \| undefined`, and a table always has a seat |
+| `DeckFetchFailure`, `DeckParseFailure` | string unions | stringly errors | Switched over with **no `default`**, so a fifth failure mode is a compile error until someone decides whether it is worth retrying |
+
+**Built and rejected** — the more useful half of the list:
+
+| Tried | Rejected because |
+|---|---|
+| `Participant` promoted to a class **(Y1)** | It has nothing to defend, and a TS class with no `#` field is structurally typed anyway — a pass-through layer buying no nominal identity |
+| Abstract base / extended interface for `DeckSource` **(Y3)** | `implements` in TypeScript checks a declaration; it does not confer identity. One interface and three classes say the same thing |
+| An `enum` for suits and ranks | `erasableSyntaxOnly` — Node would have to *synthesise* code. Union of string literals instead |
+| Matching seats by name **(Y2)** | Cheaper and needs no new type, but two players can share a name |
+| `Object.freeze` **(X1)** | `readonly` is the same guarantee as a compile-time check, at no runtime cost |
+| F11, naturals at the deal **(X3)** | Worked, but concentrated all of the session's reading cost in one rule |
+
+---
+
+## 2. The whole picture
+
+Three views, split on the codebase's own line: data that is only data, the rules that have something
+to defend, and the shell around them. Everything below is `readonly`.
+
+### 2.1 The data
+
+| Type | Shape | In |
+|---|---|---|
+| `Suit`, `Rank` | string-literal unions, inferred from the zod schema | `card.ts` |
+| `Card` | `{ suit: Suit; value: Rank }` | `card.ts` |
+| `DeckParseFailure` | `"not-an-array" \| "not-an-object" \| "invalid-suit" \| "invalid-value"` | `card.ts` |
+| `DealerUpcard` | `{ name: string; shown: Card[]; hidden: number }` | `dealer.ts` |
+| `Outcome` | `"win" \| "lose" \| "push"` | `outcome.ts` |
+| `PlayerId` | `symbol` | `round.ts` |
+| `Identity` | `{ id: PlayerId; name: string }` | `round.ts` |
+| `Player` | `Identity & { hand: Hand }` | `round.ts` |
+| `SettledPlayer` | `Player & { outcome: Outcome }` | `round.ts` |
+| `RoundResult` | `{ dealerHand: Hand; players: SettledPlayer[] }` | `round.ts` |
+| `PlayerAction` | `"hit" \| "stand"` | `round.ts` |
+| `Round` | `LiveRound \| SettledRound` | `round.ts` |
+| `Seat` | `{ id: PlayerId; name: string; chips: number }` | `table.ts` |
+| `House` | `{ stake: number; startingChips: number }` | `table.ts` |
+| `NonEmptyArray<T>` | `readonly [T, ...T[]]` | `non-empty.ts` |
+| `CommandLine` | `{ deckUrl: string; playerNames: NonEmptyArray<string> }` | `cli.ts` |
+| `LiveTable` | `{ dealerUpcard: DealerUpcard; players: Player[]; active: Player }` | `render.ts` |
+| `DeckFetchFailure` | `"request-failed" \| "timed-out" \| "unexpected-status" \| "malformed-json"` | `deck-source.ts` |
+
+Two rows carry the argument. `Player` and `SettledPlayer` are **intersections** — there is no
+inheritance in `src/`. And `Seat` is *not* declared as `Identity & { chips }` even though it would
+typecheck: it satisfies `Identity` structurally, which is what lets
+`LiveRound.deal(deck, table.seats)` compile without `round.ts` and `table.ts` knowing about each
+other.
+
+### 2.2 The rules
 
 ```mermaid
 classDiagram
-    direction TB
-
-    class Card {
-        <<type>>
-        +Suit suit
-        +Rank value
-    }
-
-    class Hand {
-        +readonly number score
-        +Card[] cards
-        +add(Card) Hand
-        +isBust() boolean
-        +isBlackjack() boolean
-    }
-
-    class Identity {
-        <<type>>
-        +PlayerId id
-        +string name
-    }
-
-    class Player {
-        <<type>>
-        +Hand hand
-    }
-
-    class SettledPlayer {
-        <<type>>
-        +Outcome outcome
-    }
-
-    class RoundResult {
-        <<type>>
-        +Hand dealerHand
-        +SettledPlayer[] players
-    }
+    direction LR
 
     class Round {
         <<union>>
@@ -79,54 +148,33 @@ classDiagram
     }
 
     class SettledRound {
-        +readonly RoundResult result
+        +RoundResult result
     }
 
     class Dealer {
         +seated()$ Dealer
-        +draw(DeckCursor) Dealer plus next DeckCursor
+        +draw(DeckCursor) Dealer and next cursor
         +DealerUpcard upcard
         +isBlackjack() boolean
-        +playOut(DeckCursor) Hand plus next DeckCursor
+        +playOut(DeckCursor) Hand and next cursor
     }
 
-    class DealerUpcard {
-        <<type>>
-        +string name
-        +Card[] shown
-        +number hidden
+    class Hand {
+        +number score
+        +Card[] cards
+        +add(Card) Hand
+        +isBust() boolean
+        +isBlackjack() boolean
     }
 
     class DeckCursor {
-        +draw() Card plus next DeckCursor
+        +draw() Card and next cursor
     }
 
     class outcome_ts {
         <<module>>
         +decideOutcome(Hand, Hand) Outcome
     }
-
-    class Seat {
-        <<type>>
-        +PlayerId id
-        +string name
-        +number chips
-    }
-
-    class Table {
-        +readonly NonEmptyArray~Seat~ seats
-        +open(names, House)$ Table
-        +settle(RoundResult) Table
-        +isOpen() boolean
-    }
-
-    class DeckSource {
-        <<interface>>
-        +nextDeck() Promise~Card[]~
-    }
-    class HttpDeckSource
-    class FixedDeckSource
-    class RetryingDeckSource
 
     class card_ts {
         <<module>>
@@ -135,11 +183,31 @@ classDiagram
         +parseDeck(unknown) Card[]
     }
 
-    class render_ts {
+    Round <|.. LiveRound : union member
+    Round <|.. SettledRound : union member
+
+    LiveRound *-- Dealer : holds while concealed
+    LiveRound *-- DeckCursor : draws through
+    LiveRound ..> SettledRound : creates on settle
+    LiveRound ..> outcome_ts : settles each player
+
+    Dealer *-- Hand : private, concealed
+    Hand ..> card_ts : cardValue
+```
+
+The two `*--` are private fields — `LiveRound` holds a `Dealer` and a `DeckCursor` no caller can
+reach, and `Dealer` holds a `Hand` no caller can reach. That last one is the whole reason `Dealer`
+is a class.
+
+### 2.3 The shell
+
+```mermaid
+classDiagram
+    direction LR
+
+    class main_ts {
         <<module>>
-        +renderLiveRound(LiveTable) string
-        +renderResult(RoundResult) string
-        +renderStandings(Seat[]) string
+        +main() Promise~void~
     }
 
     class cli_ts {
@@ -149,9 +217,31 @@ classDiagram
         +parseAnotherRound(string) boolean
     }
 
-    class main_ts {
+    class render_ts {
         <<module>>
-        +main() Promise~void~
+        +renderLiveRound(LiveTable) string
+        +renderResult(RoundResult) string
+        +renderStandings(Seat[]) string
+    }
+
+    class Table {
+        +NonEmptyArray~Seat~ seats
+        +open(NonEmptyArray~string~, House)$ Table
+        +settle(RoundResult) Table
+        +isOpen() boolean
+    }
+
+    class DeckSource {
+        <<interface>>
+        +nextDeck() Promise~Card[]~
+    }
+
+    class HttpDeckSource
+    class FixedDeckSource
+    class RetryingDeckSource
+
+    class LiveRound {
+        <<from the rules>>
     }
 
     main_ts ..> cli_ts : reads argv and answers
@@ -160,149 +250,144 @@ classDiagram
     main_ts ..> Table : settles, checks isOpen
     main_ts ..> render_ts : writes the output
 
-    Round <|.. LiveRound : union member
-    Round <|.. SettledRound : union member
-    LiveRound *-- DeckCursor : draws through
-    LiveRound *-- Dealer : holds while concealed
-    LiveRound --> Player : the players
-    LiveRound ..> Identity : dealt the seats, as identities
-    LiveRound ..> SettledRound : creates on settle
-    LiveRound ..> outcome_ts : decides each player
-    SettledRound *-- RoundResult
-
-    Dealer *-- Hand : private, concealed
-    Dealer ..> DealerUpcard : all a live round may see
-    Dealer ..> DeckCursor : draws to 17
-
-    outcome_ts ..> Hand : compares two totals
-
-    Player --> Hand
-    Player --|> Identity : intersection, not subclass
-    SettledPlayer --|> Player : intersection, not subclass
-    RoundResult --> Hand : dealerHand, revealed
-    RoundResult --> SettledPlayer : players
-
-    Hand o-- Card
-    Hand ..> card_ts : cardValue
-    DeckCursor o-- Card
-
-    Table *-- Seat
-    Table ..> RoundResult : reads outcomes
-
     DeckSource <|.. HttpDeckSource
     DeckSource <|.. FixedDeckSource
     DeckSource <|.. RetryingDeckSource
     RetryingDeckSource o-- DeckSource : decorates
-    HttpDeckSource ..> card_ts : parseDeck
 
-    render_ts ..> RoundResult
     render_ts ..> LiveRound : structurally, as LiveTable
-    render_ts ..> DealerUpcard
-    render_ts ..> Seat
-    render_ts ..> card_ts : formatCard
 ```
 
-The three error classes — `DeckParseError`, `DeckFetchError` and `DeckExhaustedError` — all extend
-`Error` and are thrown by `card.ts`, `deck-source.ts` and `deck.ts` respectively. Since Y1 that list
-has no exception: every error lives in the module that throws it. They are left off the diagram
-because every arrow to them would be a throw edge, and they are covered in the notes below.
+`main_ts` is the composition root, which is why it is the only box with five arrows out of it. The
+one arrow that is not a call is `render_ts ..> LiveRound`: `render.ts` imports no runtime value from
+`round.ts`, and a `LiveRound` satisfies its `LiveTable` without either file saying so.
 
-Y2 added two throws to `table.ts` and **no fourth class**: they are plain `Error`s, alongside
-`assertNever`'s, because nothing branches on them. The argument is in `DESIGN.md`.
+The three error classes — `DeckParseError`, `DeckFetchError`, `DeckExhaustedError` — are left off:
+every arrow to them would be a throw edge. Since Y1 each lives in the module that throws it.
 
-Note what `Dealer` does **not** have: an accessor for its hand. `playOut` is the only member that
-returns one, and it is the dealer's turn — see §4.
 ---
 
-## 2. Module dependencies
+## 3. Module dependencies
 
-The same thing with the members stripped out — this is the one to check when you claim "the core is
-pure and I/O sits at the edges". Only the two shaded modules touch the outside world, and nothing
-points *into* them.
+All twelve modules and all twenty-eight import edges — the graph to check the claim "the core is
+pure and I/O sits at the edges" against. **Boxes are grouped by responsibility and no arrow points
+up.** A **dotted** arrow is a type-only import, erased by `verbatimModuleSyntax`: thirteen of the
+twenty-eight edges are not in the running program.
 
 ```mermaid
 graph TD
-    main["main.ts<br/><i>stdin, stdout, loop</i>"]
-    cli["cli.ts<br/><i>argv and answer parsing</i>"]
-    render["render.ts<br/><i>domain to text</i>"]
-    table["table.ts<br/><i>Table, Seat, House</i>"]
-    round["round.ts<br/><i>LiveRound, SettledRound, Player</i>"]
-    dealer["dealer.ts<br/><i>Dealer, upcard, stands at 17</i>"]
-    outcome["outcome.ts<br/><i>decideOutcome</i>"]
-    deckcursor["deck.ts<br/><i>DeckCursor, exhaustion</i>"]
-    hand["hand.ts<br/><i>Hand, scoring</i>"]
-    card["card.ts<br/><i>Card, zod parsing</i>"]
-    deck["deck-source.ts<br/><i>fetch, retry, fixed</i>"]
-    nonempty["non-empty.ts<br/><i>NonEmptyArray</i>"]
+    subgraph entry [" "]
+        main["main.ts"]
+    end
+
+    subgraph boundary ["translation and I/O"]
+        cli["cli.ts"]
+        render["render.ts"]
+        decksource["deck-source.ts"]
+    end
+
+    subgraph wagering ["wagering"]
+        table["table.ts"]
+    end
+
+    subgraph rules ["the rules"]
+        round["round.ts"]
+        dealer["dealer.ts"]
+        outcome["outcome.ts"]
+        deck["deck.ts"]
+        hand["hand.ts"]
+    end
+
+    subgraph vocabulary ["vocabulary"]
+        card["card.ts"]
+        nonempty["non-empty.ts"]
+    end
 
     main --> cli
     main --> render
     main --> table
     main --> round
-    main --> deck
-    render --> round
-    render --> dealer
-    render --> hand
-    render --> table
+    main --> decksource
+
     render --> card
-    table --> round
-    table --> outcome
+    render --> dealer
+    render -.-> hand
+    render -.-> round
+    render -.-> table
+
+    decksource --> card
+
     table --> nonempty
+    table -.-> outcome
+    table -.-> round
+
     round --> dealer
-    round --> outcome
-    round --> deckcursor
+    round --> deck
     round --> hand
-    round --> nonempty
-    round --> card
+    round --> outcome
+    round -.-> card
+    round -.-> nonempty
+
     dealer --> hand
-    dealer --> deckcursor
-    dealer --> card
-    outcome --> hand
-    deckcursor --> card
+    dealer -.-> card
+    dealer -.-> deck
+
+    outcome -.-> hand
+    deck -.-> card
     hand --> card
-    deck --> card
-    cli --> round
-    cli --> nonempty
+
+    cli -.-> round
+    cli -.-> nonempty
 
     classDef io fill:#fde2e2,stroke:#c0392b,color:#000
-    class main,deck io
+    class main,decksource io
+    classDef band fill:none,stroke:#bbb,color:#666
+    class entry,boundary,wagering,rules,vocabulary band
 ```
 
-`card.ts` and `non-empty.ts` are leaves: they import nothing from `src/`. `hand.ts` sits one level
-up. The arrows never cycle, and no arrow ever points at `main.ts`.
+Shaded modules touch the outside world; nothing points into them. `card.ts` and `non-empty.ts`
+import nothing from `src/`. No arrow points at `main.ts`, and there are no cycles.
 
-**Y2 changed the members but not a single arrow in this graph**, which is the check that the seat
-identity landed on the right side of the seam. It is declared in `round.ts` and `table.ts` imports
-it, along the edge that already existed; had it been declared in `table.ts` the round would have had
-to import back, and the first cycle would have appeared here.
+*Layer* is the longest path from a leaf; *instability* is `out / (in + out)`.
 
-That same constraint is what killed the dealer's identity. Y2's first pass gave the dealer an
-`Identity` so it could fill a participant-shaped `RoundResult.dealer`, and the constant had to be
-minted in `round.ts` — `dealer.ts` cannot name an `Identity` without pointing back. A constant whose
-location is chosen by a cycle it would otherwise cause is a constant that should not exist, and the
-second pass removed both it and the field. One arrow did change as a result, and it changed direction
-rather than appearing: `round.ts` no longer imports `DEALER_NAME`, and `render.ts` does.
+| Module | Layer | In | Out | Instability |
+|---|---|---|---|---|
+| `card.ts` | 0 | 6 | 0 | 0.00 |
+| `non-empty.ts` | 0 | 3 | 0 | 0.00 |
+| `hand.ts` | 1 | 4 | 1 | 0.20 |
+| `deck.ts` | 1 | 2 | 1 | 0.33 |
+| `deck-source.ts` | 1 | 1 | 1 | 0.50 |
+| `outcome.ts` | 2 | 2 | 1 | 0.33 |
+| `dealer.ts` | 2 | 2 | 3 | 0.60 |
+| `round.ts` | 3 | 4 | 6 | 0.60 |
+| `table.ts` | 4 | 2 | 3 | 0.60 |
+| `cli.ts` | 4 | 1 | 2 | 0.67 |
+| `render.ts` | 5 | 1 | 5 | 0.83 |
+| `main.ts` | 6 | 0 | 5 | 1.00 |
 
-That first claim is the one Y1 had to work to keep. Splitting `game.ts` created three chances to
-draw an arrow back: `outcome.ts` would have needed `Player` had it kept the settling helpers,
-and `dealer.ts` would have needed it had `playOut` returned a revealed participant rather than a
-`Hand`. Both were declined for that reason — the whole point of a module graph you can claim things
-about is that the claims stay true. TypeScript would have compiled either one, and
-`verbatimModuleSyntax` would have erased the type-only edge at runtime; Go's compiler would have
-refused both outright, which is the instinct being followed here.
+The shape to point at: what everything depends on changes least, and what changes most is depended
+on by nothing.
+
+**`round.ts` is the row to defend.** Fan-in 4 *and* fan-out 6 — the only module that is both widely
+depended upon and widely dependent, because it still holds two things: the turn-order machine and
+the vocabulary (`Player`, `RoundResult`, `PlayerId`, `PlayerAction`). Y1 already cut it once, 216
+lines to 167. Splitting the vocabulary into a `player.ts` would fix the metric and cost a file that
+owns no behaviour; F7 is the argument against, since split and double-down change the machine *and*
+the vocabulary in the same edit. The mitigation is that three of the four inbound edges are dotted.
+
+**Y2 changed the members but not a single arrow**, which is the check that the seat identity landed
+on the right side of the seam. `PlayerId` is declared in `round.ts` and `table.ts` imports it along
+an edge that already existed; declared in `table.ts`, the round would have had to import back and
+the first cycle would have appeared here. The same constraint killed the dealer's `Identity` in Y2's
+first pass, and Y1 declined two settling helpers in `outcome.ts` and `dealer.ts` for it.
 
 ---
 
-## 3. What `Round` actually is
-
-`Round = LiveRound | SettledRound` is the load-bearing type. There is no `isFinished` flag anywhere
-and no way to ask a settled round for its active player — the two states are different types, and
-the compiler will not let you read `result` until you have narrowed with `instanceof SettledRound`.
-That narrowing happens in exactly two places, both in `main.ts`.
+## 4. `Round` as a state machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Dealing : LiveRound.deal(deck, names)
+    [*] --> Dealing : LiveRound.deal(deck, seats)
 
     Dealing --> SettledRound : dealer has blackjack, everyone loses
     Dealing --> LiveRound : otherwise
@@ -320,86 +405,28 @@ stateDiagram-v2
     SettledRound --> [*] : Table.settle pays the seats
 ```
 
-Both classes have a **private constructor**. `LiveRound` can only be entered through the static
-`deal`, and `SettledRound` is only ever built by `LiveRound`'s private `#dealerPlays` or by the
-dealer-blackjack branch of `deal`. No caller can hand-assemble a round in an impossible state.
+There is no `isFinished` flag. The compiler will not let you read `result` until you have narrowed
+with `instanceof SettledRound`, which happens in exactly two places, both in `main.ts`.
 
 ---
 
-## 4. Notes for talking it through
+## 5. Notes for talking it through
 
-**Everything is immutable, so state changes are new objects.** `Hand.add`, `DeckCursor.draw`,
-`Dealer.draw`, `LiveRound.apply` and `Table.settle` all return a fresh instance rather than mutating.
-That is why `draw()` returns a pair — the card *and* the cursor that has moved past it — instead of
-advancing an index in place. Nothing in `src/` reassigns a field after construction; the only `let`s
-are local loop variables. Y1 closed the last exception: `LiveRound.deal` used to reassign
-`player.hand` per card, and now folds the deal through `dealTo`/`dealToEach`.
-
-**The dealer is a class because it withholds, not because it holds.** `Dealer` keeps `#hand`
-private and publishes `upcard` — the name, the one card the players may see, and a *count* of the
-ones they may not. There is no accessor for the hand. The single way to obtain it is `playOut`,
-which draws to 17 and returns it, and that is exactly the moment R6's concealment ends. Contrast
-`Player`, which Y1 deliberately left as a record in the same session: it wraps a `Hand` too,
-but it has nothing to defend, and in TypeScript a class without a `#` field is structurally typed
-anyway — so promoting it would have bought a pass-through layer and no nominal identity. *What
-earns a class is something to defend.*
-
-**Private state uses `#`, not `private`.** `#cards` is genuinely inaccessible at runtime;
-`private cards` is a compile-time convention Node erases. The exception is `private constructor`,
-which is a type-level modifier with nothing to erase — that distinction is in `CLAUDE.md` under
-toolchain gotchas.
-
-**The only interface in the codebase is `DeckSource`,** and it exists because there are three
-implementations worth swapping: the real HTTP one, a fixed deck for reproducible runs
-(`deck:[...]`), and a retry decorator that wraps either. `RetryingDeckSource` both implements
-`DeckSource` and holds one — the composition arrow pointing back at the interface is the decorator
-pattern, and it is what lets retry policy stay out of `HttpDeckSource`.
-
-**The decorator is now generic in fact and not only in signature (Y3).** It used to ask
-`caught instanceof DeckFetchError`, so the arrow from `RetryingDeckSource` to `DeckSource` was
-wider than the class behind it. A `transient` field on the error closed that: the decorator asks
-whatever it caught and names no error class. Y3 also compiled the two hierarchies a Java reflex
-reaches for — an `extends`-ed interface and an abstract base — and declined both; the argument,
-including why `implements` in TypeScript is a check on a declaration rather than a contract of
-identity, is in `DESIGN.md`.
-
-**Getters are projections, methods are questions and transitions (Y3).** `Hand.isBust()` is a
-method and `Table.isOpen()` became one; `Dealer.upcard` and `LiveRound.active` are properties. The
-rule is written out in `DESIGN.md`, and this document was changed so it can be checked against —
-see the third convention at the top. It is a naming convention rather than something the compiler
-enforces, and it is recorded as such.
-
-**Errors are typed by reason, not by class explosion.** Three error classes, each carrying a string
-union (`DeckFetchFailure`, `DeckParseFailure`) plus context. `transientFor` switches over
-`DeckFetchFailure` with no `default` branch, so adding a fifth failure mode is a compile error
-until someone has an opinion about whether it is worth retrying. Same trick as `payout`'s
-`assertNever(outcome)` in `table.ts`. Y3 moved that switch from the retry decorator into
-`DeckFetchError`'s constructor — see the next paragraph — and the exhaustiveness came with it.
-
-**A seat is paid by identity, not by position (Y2).** `Table.open` mints a `Symbol` per seat;
-`LiveRound.deal` is handed those seats as `Identity`s and carries the id onto every `Player`;
-`Table.settle` looks the outcome up by id. The dealer has no identity and needs none — it leaves the
-round as a bare `Hand`, and `render.ts` supplies the name from `DEALER_NAME`, which A12 fixed as a
-constant. The point is not that the lookup is safer than an index —
-it is that the correlation survives **reordering**, which an index cannot: a player moves between
-`#remaining` and `#acted` during the round, so seat order was previously preserved by an argument
-rather than by a check. Where the lookup can still fail, `settle` throws rather than paying zero. The full argument, including why a `symbol` beat a `#`-field class here and why the
-name was not made the key, is in `DESIGN.md`.
-
-**`NonEmptyArray<T>` is the smallest generic that earns its keep.** `readonly [T, ...T[]]` lets
-`LiveRound.active` return `Player` rather than `Player | undefined` under
-`noUncheckedIndexedAccess`, and lets `Table` promise at least one seat. `mapNonEmpty` exists because
-plain `.map` erases the guarantee back to a normal array. Y2 removed its `index` argument: once
-`settle` stopped pairing by position, nothing read one, and a position is no longer there to reach
-for.
-
-**`render.ts` never imports `LiveRound`.** It declares its own `LiveTable` shape — a dealer upcard,
-the players, the active one — and a `LiveRound` satisfies it structurally without either file
-saying so. That is TypeScript's structural typing doing what a Go interface does at the consumer
-side: the renderer states what it needs, not who it needs it from.
-
-**Where the layers sit.** `card`/`hand`/`deck`/`dealer`/`outcome`/`round` are the rules and are pure
-— six modules since Y1, where `game.ts` alone used to stand for four of them. `table` is the
-wagering layer added on this branch (F-series backlog), and it depends on the rules only through
-`RoundResult` and `Outcome`. `render` and `cli` are translation at the boundary. `main` is the only module that
-knows stdin and stdout exist, and it is the only place with a loop over user input.
+- **Immutable throughout.** `Hand.add`, `DeckCursor.draw`, `Dealer.draw`, `LiveRound.apply` and
+  `Table.settle` all return a fresh instance. That is why `draw()` returns a pair — the card and the
+  cursor past it.
+- **`#` not `private`.** `#cards` is inaccessible at runtime; `private cards` is a convention Node
+  erases. `private constructor` is the exception: a type-level modifier with nothing to synthesise.
+- **What earns a class is something to defend.** `Dealer` has `#hand`, so it is a class. `Player`
+  wraps a `Hand` too and has nothing to hide, so it stayed a record.
+- **The dealer has no accessor for its hand.** `playOut` is the only member that returns one, and it
+  is the dealer's turn.
+- **Errors are typed by reason, not by class explosion.** Three classes, each carrying a string
+  union. `transientFor` switches with no `default`, so a new failure mode does not compile until
+  someone has an opinion about retrying it. Y2 added two throws to `table.ts` and no fourth class —
+  nothing branches on them.
+- **Unreachable branches are handled, not asserted.** `noUncheckedIndexedAccess` is on and there is
+  no `!` in `src/`; where an index cannot be out of range, the check is written and the branch
+  throws.
+- **`render.ts` states what it needs, not who from.** `LiveTable` is its own shape, satisfied
+  structurally — TypeScript doing what a Go interface does at the consumer side.
